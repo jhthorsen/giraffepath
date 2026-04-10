@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <title>{% block title %}Index{% endblock %} - Giraffepath</title>
+  {% if ctx.csr == false %}
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="nonce" content="{{ ctx.nonce }}">
+    <meta http-equiv="Content-Security-Policy" content="script-src 'self' 'unsafe-eval' 'nonce-{{ ctx.nonce }}'">
+    <meta name="ssr-headers" content="'x-nonce':'{{ ctx.nonce }}'">
+    <link rel="stylesheet" href="/static/pico@2.css">
+    <style>
+      :root {
+        --pico-font-size: 16px;
+      }
+
+      main > article {
+        background-color: transparent;
+        border-color: transparent;
+
+        & > header.no-margin {
+          margin-bottom: 0;
+        }
+      }
+
+      article {
+        footer,
+        header {
+          padding: var(--pico-block-spacing-vertical) var(--pico-block-spacing-horizontal);
+        }
+      }
+
+      dialog {
+        > article {
+          border-radius: 1rem;
+        }
+
+        header button[rel="prev"] {
+          position: relative;
+          top: 0.4em;
+        }
+      }
+
+      td,
+      th {
+        background: transparent;
+
+        input:not([type=checkbox],[type=radio]),
+        select,
+        textarea {
+          --pico-border-width: 1px;
+          --pico-form-element-spacing-vertical: 0.2rem;
+          --pico-form-element-spacing-horizontal: 0.4rem;
+          margin: -0.1rem -0.4rem;
+        }
+      }
+
+      .nowrap {
+        white-space: nowrap;
+      }
+    </style>
+  {% endif %}
+</style>
+</head>
+<body>
+  <nav class="container-fluid">
+    <ul>
+      <li><strong><a href="/">Giraffepath</a></strong></li>
+    </ul>
+    <ul>
+      {% block nav_items %}
+        <li><a href="/"></a></li>
+      {% endblock %}
+    </ul>
+  </nav>
+
+  <main class="container-fluid">
+    {% block content %}{% endblock %}
+  </main>
+
+  <dialog id="dialog"></dialog>
+
+  {% if ctx.csr == false %}
+    <script nonce="{{ ctx.nonce }}" src="/static/idiomorph@0.7.4.js"></script>
+    <script nonce="{{ ctx.nonce }}" src="/static/ssr@c3ed8cb.js"></script>
+    <script nonce="{{ ctx.nonce }}">
+      function notification(message) {
+        return `<div class="notification" data-init="@debounce(@destroy(el), 3000)" data-swap="append:#notifications">${message}</div>`
+      }
+    </script>
+  {% endif %}
+  {% block extra_scripts %}{% endblock %}
+</body>
+</html>

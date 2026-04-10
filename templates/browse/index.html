@@ -1,0 +1,12 @@
+{% extends "layouts/base.html" %}
+{% block nav_items %}
+  <li><a href="/{{ username }}/browse">Browse</a></li>
+{% endblock %}
+
+{% block content %}
+<article>
+  <header>
+    <h1>Browse /{{ rel_dir }}</h1>
+  </header>
+</article>
+{% endblock %}

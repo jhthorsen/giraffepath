@@ -1,5 +1,13 @@
-use oauth2::{AuthUrl, ClientId, ClientSecret, RedirectUrl, TokenUrl, basic::BasicClient};
+use oauth2::{AuthUrl, ClientId, ClientSecret, RedirectUrl, TokenUrl};
 use serde::Deserialize;
+
+pub type BasicClient = oauth2::basic::BasicClient<
+    oauth2::EndpointSet,
+    oauth2::EndpointNotSet,
+    oauth2::EndpointNotSet,
+    oauth2::EndpointNotSet,
+    oauth2::EndpointSet,
+>;
 
 #[derive(Debug, Deserialize)]
 struct OidcDiscovery {
@@ -21,8 +29,7 @@ pub async fn build_client() -> Result<(BasicClient, String), String> {
     )
     .map_err(|err| format!("Invalid OIDC_REDIRECT_URL {err}"))?;
 
-    let client = reqwest::Client::new();
-    let discovery: OidcDiscovery = client
+    let discovery: OidcDiscovery = reqwest::Client::new()
         .get(&discovery_url)
         .send()
         .await
@@ -31,18 +38,16 @@ pub async fn build_client() -> Result<(BasicClient, String), String> {
         .await
         .map_err(|err| format!("OIDC {discovery_url} failed: {err}"))?;
 
-    let auth_url = AuthUrl::new(discovery.authorization_endpoint)
+    let auth_uri = AuthUrl::new(discovery.authorization_endpoint)
         .map_err(|err| format!("OIDC got invalid authorization_endpoint: {err}"))?;
-    let token_url = TokenUrl::new(discovery.token_endpoint)
+    let token_uri = TokenUrl::new(discovery.token_endpoint)
         .map_err(|err| format!("OIDC got invalid token_endpoint: {err}"))?;
 
-    let oauth_client = BasicClient::new(
-        ClientId::new(client_id),
-        Some(ClientSecret::new(client_secret)),
-        auth_url,
-        Some(token_url),
-    )
-    .set_redirect_uri(redirect_url);
+    let oauth_client = oauth2::basic::BasicClient::new(ClientId::new(client_id))
+        .set_client_secret(ClientSecret::new(client_secret))
+        .set_auth_uri(auth_uri)
+        .set_token_uri(token_uri)
+        .set_redirect_uri(redirect_url);
 
     Ok((oauth_client, discovery.userinfo_endpoint))
 }

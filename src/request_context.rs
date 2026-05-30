@@ -1,4 +1,4 @@
-use rand::Rng;
+use rand::RngExt;
 
 #[derive(Debug, Clone)]
 pub struct RequestContext {
@@ -24,7 +24,6 @@ impl RequestContext {
     }
 }
 
-#[axum::async_trait]
 impl<S> axum::extract::FromRequestParts<S> for RequestContext
 where
     S: Send + Sync,

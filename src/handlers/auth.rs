@@ -1,5 +1,5 @@
 use crate::helpers::*;
-use oauth2::{AuthorizationCode, CsrfToken, Scope, TokenResponse, reqwest::async_http_client};
+use oauth2::{AuthorizationCode, CsrfToken, Scope, TokenResponse};
 use serde::Deserialize;
 
 #[derive(Debug, Deserialize)]
@@ -21,10 +21,11 @@ pub async fn callback(
     State(state): State<AppState>,
     session: Session,
 ) -> HttpResult {
+    let client = reqwest::Client::new();
     let token = state
         .oauth_client
-        .exchange_code(AuthorizationCode::new(query.code))
-        .request_async(async_http_client)
+        .exchange_code(AuthorizationCode::new(query.code.clone()))
+        .request_async(&client)
         .await
         .map_err(|err| format!("Unable to exchange code: {err}"))?;
 

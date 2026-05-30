@@ -9,7 +9,7 @@ use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
 #[derive(Clone)]
 pub struct AppState {
-    pub oauth_client: oauth2::basic::BasicClient,
+    pub oauth_client: oidc::BasicClient,
     pub userinfo_url: String,
 }
 

@@ -13,20 +13,22 @@ authors = [
 ]
 
 [dependencies]
-askama = "0.15.6"
-axum = { version = "0.7", features = ["macros", "multipart"] }
-chrono = { version = "0.4", features = ["serde"] }
-dotenv = "0.15"
-oauth2 = "4.4"
-rand = "0.9"
-reqwest = { version = "0.11", features = ["json"] }
-serde = { version = "1.0", features = ["derive"] }
-serde_json = "1.0"
-time = "0.3"
-tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
-tower = "0.4"
-tower-http = { version = "0.5", features = ["fs", "trace"] }
-tower-sessions = "0.12"
-tracing = "0.1"
-tracing-subscriber = { version = "0.3", features = ["env-filter"] }
-urlencoding = "2"
+askama = "0.16.0"
+axum = { version = "0.8.9", features = ["macros", "multipart"] }
+chrono = { version = "0.4.44", features = ["serde"] }
+dotenv = "0.15.0"
+mime_guess = "2.0.5"
+oauth2 = "5.0.0"
+rand = "0.10.1"
+reqwest = { version = "0.12.28", features = ["json"] }
+serde = { version = "1.0.228", features = ["derive"] }
+serde_json = "1.0.150"
+ssh2 = "0.9.5"
+time = "0.3.47"
+tokio = { version = "1.52.3", features = ["macros", "rt-multi-thread"] }
+tower = "0.5.3"
+tower-http = { version = "0.6.11", features = ["fs", "trace"] }
+tower-sessions = "0.15.0"
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+urlencoding = "2.1.3"

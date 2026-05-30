@@ -1,5 +1,6 @@
 mod handlers;
 mod helpers;
+mod models;
 mod oidc;
 mod request_context;
 
@@ -10,6 +11,7 @@ use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 #[derive(Clone)]
 pub struct AppState {
     pub oauth_client: oidc::BasicClient,
+    pub ssh_connection_pool: models::ssh::SshConnectionPool,
     pub userinfo_url: String,
 }
 
@@ -54,6 +56,7 @@ async fn main() {
         .unwrap_or_else(|err| panic!("Failed to create OAuth client: {err}"));
 
     let state = AppState {
+        ssh_connection_pool: models::ssh::SshConnectionPool::new(env_or("GIRAFFEPATH_SSH_KEYS_DIR", "keys")),
         oauth_client,
         userinfo_url,
     };

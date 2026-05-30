@@ -1,5 +1,62 @@
+use crate::AppState;
 use crate::helpers::*;
+use axum::http::{HeaderMap, StatusCode, header};
 
-pub async fn get(_session: Session, _url: OriginalUri) -> HttpResult {
-    Ok(vec![].into_response())
+const MAX_CHUNK_SIZE: u64 = 2 * 1024 * 1024;
+
+pub async fn get(
+    State(app): State<AppState>,
+    Path((_, rel_path)): Path<(String, String)>,
+    headers: HeaderMap,
+    session: Session,
+    url: OriginalUri,
+) -> HttpResult {
+    let Ok(Some(username)) = session.get::<String>("username").await else {
+        return login(&url);
+    };
+
+    let range = parse_range_header(&headers);
+    let (start, end) = match range {
+        Some((start, end)) => (start, Some(end.unwrap_or(start + MAX_CHUNK_SIZE))),
+        None => (0, None),
+    };
+
+    let ssh = app.ssh_connection_pool.open(&username).await?;
+    let (file, content) = ssh.readchunk(&rel_path, start, end).await?;
+
+    let status = match range.is_some() {
+        true => StatusCode::PARTIAL_CONTENT,
+        false => StatusCode::OK,
+    };
+
+    let content_len = content.len() as u64;
+    let mut response = (status, content).into_response();
+
+    if let Ok(ct) = header::HeaderValue::from_str(file.guess_mime().as_ref()) {
+        response.headers_mut().insert(header::CONTENT_TYPE, ct);
+    }
+
+    #[rustfmt::skip]
+    response.headers_mut().insert(header::ACCEPT_RANGES, header::HeaderValue::from_static("bytes"));
+
+    if range.is_some() && content_len > 0 {
+        let end_inclusive = start + content_len - 1;
+        let cr = format!("bytes {}-{}/{}", start, end_inclusive, file.size);
+        if let Ok(val) = cr.parse() {
+            response.headers_mut().insert(header::CONTENT_RANGE, val);
+        }
+    }
+
+    Ok(response)
+}
+
+fn parse_range_header(headers: &HeaderMap) -> Option<(u64, Option<u64>)> {
+    let value = headers.get(header::RANGE)?.to_str().ok()?;
+    let (start, end) = value.strip_prefix("bytes=")?.split_once('-')?;
+    let start = start.parse().unwrap_or(0);
+    if end.is_empty() {
+        Some((start, None))
+    } else {
+        Some((start, end.parse::<u64>().map(|v| v + 1).ok()))
+    }
 }

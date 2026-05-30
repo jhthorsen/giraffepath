@@ -48,6 +48,17 @@ impl From<String> for ErrorTemplate {
     }
 }
 
+impl From<crate::models::error::Error> for crate::helpers::ErrorTemplate {
+    fn from(err: crate::models::error::Error) -> Self {
+        tracing::error!(friendly = err.to_string(), error = err.to_string());
+        crate::helpers::ErrorTemplate {
+            friendly: err.to_string(),
+            redirect: None,
+            status: StatusCode::INTERNAL_SERVER_ERROR,
+        }
+    }
+}
+
 impl IntoResponse for ErrorTemplate {
     fn into_response(self) -> axum::response::Response {
         if let Some(url) = self.redirect.as_ref() {

@@ -6,7 +6,15 @@
 {% block content %}
 <article>
   <header>
-    <h1>Browse /{{ rel_dir }}</h1>
+    <h1>Browse {{ rel_dir }}</h1>
   </header>
+  <ul>
+    {% for file in files %}
+      {% if file.is_dir %}
+        <li><a href="/{{ username }}/browse/{{ file.rel_path }}">{{ file.name }}</a></li>
+      {% else %}
+        <li><a href="/{{ username }}/blob/{{ file.rel_path }}">{{ file.name }}</a></li>
+      {% endif %}
+    {% endfor %}
 </article>
 {% endblock %}

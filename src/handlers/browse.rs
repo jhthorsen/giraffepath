@@ -6,21 +6,25 @@ pub struct Page {
     ctx: RequestContext,
     rel_dir: String,
     username: String,
+    files: Vec<crate::models::FileEntry>,
 }
 
 pub async fn directory(
+    State(app): State<AppState>,
+    Path((_, rel_dir)): Path<(String, String)>,
     ctx: RequestContext,
     session: Session,
     url: OriginalUri,
-    Path((_, rel_dir)): Path<(String, String)>,
 ) -> HttpResult {
-    let Ok(Some(username)) = session.get("username").await else {
+    let Ok(Some(username)) = session.get::<String>("username").await else {
         return login(&url);
     };
 
+    let ssh = app.ssh_connection_pool.open(&username).await?;
     let page = Page {
         username,
         ctx,
+        files: ssh.readdir(&rel_dir).await?,
         rel_dir,
     };
 
@@ -28,10 +32,11 @@ pub async fn directory(
 }
 
 pub async fn root(
+    state: State<AppState>,
+    Path(username): Path<String>,
     ctx: RequestContext,
     session: Session,
     url: OriginalUri,
-    Path(username): Path<String>,
 ) -> HttpResult {
-    directory(ctx, session, url, Path((username, String::new()))).await
+    directory(state, Path((username, String::new())), ctx, session, url).await
 }

@@ -1,0 +1,158 @@
+use std::path::Path;
+
+const MAX_PLAIN_TEXT_SIZE: u64 = 2 * 1024 * 1024;
+
+#[derive(Debug, Default)]
+pub struct FileEntry {
+    pub name: String,
+    pub rel_path: String,
+    pub is_dir: bool,
+    pub mtime: Option<u64>,
+    pub size: u64,
+}
+
+impl FileEntry {
+    pub fn extension(&self) -> Option<&str> {
+        let ext = self.name.rsplit('.').next()?;
+        if self.name.is_empty() || ext.len() >= self.name.len() - 1 {
+            None
+        } else {
+            Some(ext)
+        }
+    }
+
+    pub fn guess_mime(&self) -> mime_guess::Mime {
+        if self.is_dir {
+            // This is a hack, since there's no standard MIME type for directories
+            mime_guess::mime::STAR_STAR
+        } else if let Some(mime) = mime_guess::from_path(&self.name).first() {
+            mime
+        } else if !self.name.is_empty()
+            && self.size < MAX_PLAIN_TEXT_SIZE
+            && self.extension().is_none()
+        {
+            mime_guess::mime::TEXT_STAR
+        } else {
+            mime_guess::mime::APPLICATION_OCTET_STREAM
+        }
+    }
+
+    pub fn is_hidden(&self) -> bool {
+        self.name.starts_with('.')
+    }
+
+    pub fn mtime_human(&self) -> String {
+        match self.mtime {
+            #[rustfmt::skip]
+            Some(ts) => {
+                let dt = time::OffsetDateTime::from_unix_timestamp(ts as i64)
+                    .unwrap_or(time::OffsetDateTime::UNIX_EPOCH);
+                format!("{:04}-{:02}-{:02} {:02}:{:02}", dt.year(), dt.month() as u8, dt.day(), dt.hour(), dt.minute())
+            }
+            None => String::new(),
+        }
+    }
+
+    pub fn size_human(&self) -> String {
+        const UNITS: &[&str] = &["B", "KB", "MB", "GB", "TB"];
+        let mut v = self.size as f64;
+        let mut i = 0;
+        while v >= 1024.0 && i < UNITS.len() - 1 {
+            v /= 1024.0;
+            i += 1;
+        }
+
+        if i == 0 {
+            format!("{} B", self.size)
+        } else {
+            format!("{v:.1} {}", UNITS[i])
+        }
+    }
+
+    pub(super) fn calculate_name(path: &Path) -> String {
+        path.file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .to_string()
+    }
+
+    pub(super) fn calculate_rel_path(home: &Path, path: &Path) -> Option<String> {
+        let home = home.to_str()?.trim_end_matches('/');
+        let rel_path = path.to_str()?;
+        rel_path
+            .strip_prefix(home)
+            .map(|s| s.trim_start_matches('/').to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    #[test]
+    fn test_file_entry_extension() {
+        let mut file = FileEntry {
+            is_dir: true,
+            name: "foo.bar.baz".to_string(),
+            ..FileEntry::default()
+        };
+
+        assert_eq!(file.extension(), Some("baz"));
+
+        file.name = "foo".to_string();
+        assert_eq!(file.extension(), None);
+
+        file.name = ".foo".to_string();
+        assert_eq!(file.extension(), None);
+
+        file.name = "".to_string();
+        assert_eq!(file.extension(), None);
+    }
+
+    #[test]
+    fn test_file_entry_guess_mime() {
+        let mut file = FileEntry {
+            is_dir: true,
+            ..FileEntry::default()
+        };
+        assert_eq!(file.guess_mime().to_string(), "*/*");
+
+        file.is_dir = false;
+        file.name = "foo.pdf".to_string();
+        assert_eq!(file.guess_mime().to_string(), "application/pdf");
+
+        for n in [".foo", "foo"] {
+            file.name = n.to_string();
+            assert_eq!(file.guess_mime().to_string(), "text/*", "name={n}");
+        }
+
+        for n in ["", "foo.unknown"] {
+            file.name = n.to_string();
+            assert_eq!(
+                file.guess_mime().to_string(),
+                "application/octet-stream",
+                "name={n}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_file_entry_rel_path() {
+        let home = PathBuf::from("/home/superwoman/");
+        let path = PathBuf::from("/home/superwoman/docs/file.txt");
+        assert_eq!(
+            FileEntry::calculate_rel_path(&home, &path),
+            Some("docs/file.txt".to_string())
+        );
+
+        let path2 = PathBuf::from("/home/superwoman/file.txt");
+        assert_eq!(
+            FileEntry::calculate_rel_path(&home, &path2),
+            Some("file.txt".to_string())
+        );
+
+        let path3 = PathBuf::from("/home/other/file.txt");
+        assert_eq!(FileEntry::calculate_rel_path(&home, &path3), None);
+    }
+}

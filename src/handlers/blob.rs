@@ -5,8 +5,9 @@ use crate::helpers::*;
 pub struct Page {
     ctx: RequestContext,
     username: String,
-    file: crate::models::FileEntry,
+    breadcrumbs: Vec<super::Breadcrumb>,
     content: String,
+    file: crate::models::FileEntry,
 }
 
 pub async fn get(
@@ -26,8 +27,9 @@ pub async fn get(
     let page = Page {
         username,
         ctx,
-        file,
+        breadcrumbs: super::Breadcrumb::make_breadcrumbs(&rel_path),
         content: String::from_utf8_lossy(&content).to_string(),
+        file,
     };
 
     Ok(Html(page.render()?).into_response())

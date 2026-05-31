@@ -1,13 +1,14 @@
 {% extends "layouts/base.html" %}
 {% block nav_items %}
-  <li><a href="/{{ username }}/browse">Browse</a></li>
+  <li><a href="/{{ username }}">Giraffepath</a></li>
 {% endblock %}
 
 {% block content %}
-<article>
-  <header>
-    <h1>Preview of {{ file.name }}</h1>
+<main class="blob-page container-fluid">
+  <header class="offscreen">
+    <h1>Preview {{ username }}'s {{ file.rel_path }} file</h1>
   </header>
+
   {% set mime = file.guess_mime() %}
   {% if mime.type_() == "text" || mime == "application/json" %}
     <pre><code>{{ content }}</code></pre>
@@ -28,5 +29,5 @@
   {% else %}
     <em>Can't display {{ mime }}.</em>
   {% endif %}
-</article>
+</main>
 {% endblock %}

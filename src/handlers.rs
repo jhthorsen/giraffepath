@@ -21,3 +21,29 @@ pub fn routes(state: super::AppState) -> axum::Router {
     .route("/{username}/raw/{*file}", get(raw::get))
     .with_state(state)
 }
+
+struct Breadcrumb {
+    pub name: String,
+    pub rel_path: String,
+}
+
+impl Breadcrumb {
+    fn make_breadcrumbs(rel_dir: &str) -> Vec<Breadcrumb> {
+        rel_dir
+            .split('/')
+            .scan(String::new(), |rel_path, part| {
+                if part.is_empty() {
+                    return None;
+                }
+                if !rel_path.is_empty() {
+                    rel_path.push('/');
+                }
+                rel_path.push_str(part);
+                Some(Breadcrumb {
+                    name: part.to_string(),
+                    rel_path: rel_path.clone(),
+                })
+            })
+            .collect()
+    }
+}

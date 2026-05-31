@@ -55,6 +55,21 @@
         }
       }
 
+      #breadcrumbs {
+        li {
+          --pico-nav-element-spacing-horizontal: 0.2em;
+        }
+      }
+
+      .offscreen {
+        position: absolute;
+        left: -9999px;
+        pointer-events: none;
+        height: 1px;
+        width: 1px;
+        overflow: hidden;
+      }
+
       .nowrap {
         white-space: nowrap;
       }
@@ -64,20 +79,24 @@
 </head>
 <body>
   <nav class="container-fluid">
-    <ul>
-      <li><strong><a href="/">Giraffepath</a></strong></li>
+    <ul id="breadcrumbs">
+      <li><a href="/">{{ username }}</a> <span class="slash">/</span></li>
+      {% for breadcrumb in breadcrumbs | defined_or([]) %}
+        {% if loop.last %}
+        <li><a href="/{{ username }}/{{ last_breadcrumb_action | defined_or("browse") }}/{{ breadcrumb.rel_path }}">{{ breadcrumb.name }}</a></li>
+        {% else %}
+          <li><a href="/{{ username }}/browse/{{ breadcrumb.rel_path }}">{{ breadcrumb.name }}</a> <span class="slash">/</span></li>
+        {% endif %}
+      {% endfor %}
     </ul>
     <ul>
       {% block nav_items %}
-        <li><a href="/"></a></li>
+        <li><a href="/">Giraffepath</a></li>
       {% endblock %}
     </ul>
   </nav>
 
-  <main class="container-fluid">
-    {% block content %}{% endblock %}
-  </main>
-
+  {% block content %}{% endblock %}
   <dialog id="dialog"></dialog>
 
   {% if ctx.csr == false %}

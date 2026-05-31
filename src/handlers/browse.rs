@@ -4,9 +4,10 @@ use crate::helpers::*;
 #[template(path = "browse/index.html")]
 pub struct Page {
     ctx: RequestContext,
-    rel_dir: String,
     username: String,
+    breadcrumbs: Vec<super::Breadcrumb>,
     files: Vec<crate::models::FileEntry>,
+    rel_dir: String,
 }
 
 pub async fn directory(
@@ -21,11 +22,18 @@ pub async fn directory(
     };
 
     let ssh = app.ssh_connection_pool.open(&username).await?;
+    let mut files = ssh.readdir(&rel_dir).await?;
+    files.sort_by(|a, b| (b.is_dir, a.name.to_lowercase()).cmp(&(a.is_dir, b.name.to_lowercase())));
+
     let page = Page {
         username,
         ctx,
-        files: ssh.readdir(&rel_dir).await?,
+        breadcrumbs: super::Breadcrumb::make_breadcrumbs(&rel_dir),
         rel_dir,
+        files: files
+            .into_iter()
+            .filter(|f| !f.name.starts_with('.'))
+            .collect(),
     };
 
     Ok(Html(page.render()?).into_response())

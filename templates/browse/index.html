@@ -1,20 +1,75 @@
 {% extends "layouts/base.html" %}
 {% block nav_items %}
-  <li><a href="/{{ username }}/browse">Browse</a></li>
+  <li><a href="/{{ username }}">Giraffepath</a></li>
 {% endblock %}
 
 {% block content %}
-<article>
-  <header>
-    <h1>Browse {{ rel_dir }}</h1>
+<main class="browser-page container-fluid">
+  <header class="offscreen">
+    <h1>Browse {{ username }}'s files in {{ rel_dir }}</h1>
   </header>
-  <ul>
-    {% for file in files %}
-      {% if file.is_dir %}
-        <li><a href="/{{ username }}/browse/{{ file.rel_path }}">{{ file.name }}</a></li>
-      {% else %}
-        <li><a href="/{{ username }}/blob/{{ file.rel_path }}">{{ file.name }}</a></li>
-      {% endif %}
-    {% endfor %}
-</article>
+
+  <table class="browser-page-files">
+    <thead>
+      <tr>
+        <th>&nbsp;</th>
+        <th>Name</th>
+        <th>Size</th>
+        <th>Changed</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for file in files %}
+        <tr>
+          {% if file.is_dir %}
+            <td><input role="toggle" type="checkbox" name="files[]" value="{{ file.rel_path }}"></td>
+            <td><a href="/{{ username }}/browse/{{ file.rel_path }}" title="{{ file.name }}"><span>📁</span> {{ file.name }}</a></td>
+            <td>&mdash;</td>
+            <td>{{ file.mtime_human() }}</td>
+          </li>
+          {% else %}
+            <td><input role="toggle" type="checkbox" name="files[]" value="{{ file.rel_path }}"></td>
+            <td><a href="/{{ username }}/blob/{{ file.rel_path }}" title="{{ file.name }}"><span>📄</span> {{ file.name }}</a></td>
+            <td>{{ file.size_human() }}</td>
+            <td>{{ file.mtime_human() }}</td>
+          {% endif %}
+        </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</main>
+
+<style nonce="{{ ctx.nonce }}">
+.browser-page {
+  a,
+  a:hover {
+    --pico-text-decoration: none;
+  }
+
+  table {
+    td {
+      white-space: nowrap;
+    }
+
+    td:nth-child(1) {
+      width: 1em;
+    }
+
+    td:nth-child(2) {
+      width: 100%;
+    }
+
+    td:nth-child(3),
+    td:nth-child(4) {
+      text-align: right;
+    }
+
+    a {
+      display: block;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+  }
+}
+</style>
 {% endblock %}

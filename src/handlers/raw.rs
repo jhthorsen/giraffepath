@@ -4,9 +4,15 @@ use axum::http::{HeaderMap, StatusCode, header};
 
 const MAX_CHUNK_SIZE: u64 = 2 * 1024 * 1024;
 
+#[derive(Debug, serde::Deserialize)]
+pub struct QueryParams {
+    dl: Option<bool>,
+}
+
 pub async fn get(
     State(app): State<AppState>,
     Path((_, rel_path)): Path<(String, String)>,
+    Query(query): Query<QueryParams>,
     headers: HeaderMap,
     session: Session,
     url: OriginalUri,
@@ -34,6 +40,15 @@ pub async fn get(
 
     if let Ok(ct) = header::HeaderValue::from_str(file.guess_mime().as_ref()) {
         response.headers_mut().insert(header::CONTENT_TYPE, ct);
+    }
+
+    if query.dl.unwrap_or(false) {
+        let cd = format!("attachment; filename=\"{}\"", file.name);
+        if let Ok(val) = cd.parse() {
+            response
+                .headers_mut()
+                .insert(header::CONTENT_DISPOSITION, val);
+        }
     }
 
     #[rustfmt::skip]

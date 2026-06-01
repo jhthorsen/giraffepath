@@ -2,6 +2,7 @@ pub mod error;
 pub mod file_entry;
 pub mod sftp;
 pub mod ssh;
+pub mod tower_sessions_file_store;
 
 use error::Error;
 pub use file_entry::FileEntry;

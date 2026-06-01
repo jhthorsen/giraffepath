@@ -5,7 +5,6 @@ mod oidc;
 mod request_context;
 
 use helpers::env_or;
-use tower_sessions::MemoryStore;
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
 #[derive(Clone)]
@@ -44,8 +43,16 @@ async fn main() {
     dotenv::dotenv().ok();
     setup_tracing();
 
+    let session_store = models::tower_sessions_file_store::FileSessionStorage::new(env_or(
+        "GIRAFFEPATH_SESSION_FOLDER",
+        "sessions",
+    ));
+
+    session_store.make_directory().await;
+    session_store.continuously_cleanup(tokio::time::Duration::from_secs(60));
+
     #[rustfmt::skip]
-    let session_layer = tower_sessions::SessionManagerLayer::new(MemoryStore::default())
+    let session_layer = tower_sessions::SessionManagerLayer::new(session_store)
         .with_name("giraffepath")
         .with_same_site(tower_sessions::cookie::SameSite::Lax)
         .with_secure(matches!(env_or("SECURE_SESSION", "true").as_str(), "1" | "true"))
@@ -56,7 +63,10 @@ async fn main() {
         .unwrap_or_else(|err| panic!("Failed to create OAuth client: {err}"));
 
     let state = AppState {
-        ssh_connection_pool: models::ssh::SshConnectionPool::new(env_or("GIRAFFEPATH_SSH_KEYS_DIR", "keys")),
+        ssh_connection_pool: models::ssh::SshConnectionPool::new(env_or(
+            "GIRAFFEPATH_SSH_KEYS_DIR",
+            "keys",
+        )),
         oauth_client,
         userinfo_url,
     };

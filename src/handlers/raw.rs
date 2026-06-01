@@ -28,7 +28,7 @@ pub async fn get(
     };
 
     let ssh = app.ssh_connection_pool.open(&username).await?;
-    let (file, content) = ssh.readchunk(&rel_path, start, end).await?;
+    let (file, content) = ssh.read_chunk(&rel_path, start, end).await?;
 
     let status = match range.is_some() {
         true => StatusCode::PARTIAL_CONTENT,

@@ -6,11 +6,21 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="nonce" content="{{ ctx.nonce }}">
-    <meta http-equiv="Content-Security-Policy" content="script-src 'self' 'unsafe-eval' 'nonce-{{ ctx.nonce }}'">
     <meta name="ssr-headers" content="'x-nonce':'{{ ctx.nonce }}'">
+    <meta http-equiv="Content-Security-Policy" content="script-src 'self' 'unsafe-eval' 'nonce-{{ ctx.nonce }}'">
+    <script nonce="{{ ctx.nonce }}">
+      window.Giraffepath = window.Giraffepath || {
+        notification: (message) => {
+          return `<div class="notification" data-init="@debounce(@destroy(el), 3000)" data-swap="append:#notifications">${message}</div>`
+        },
+      }
+    </script>
+
     <link rel="stylesheet" href="/static/pico@2.css">
     <style>
       :root {
+        --form-element-spacing-vertical-small: 0.2rem;
+        --form-element-spacing-horizontal-small: 0.4rem;
         --pico-font-size: 16px;
       }
 
@@ -41,18 +51,69 @@
         }
       }
 
-      td,
-      th {
+      td {
         background: transparent;
 
-        input:not([type=checkbox],[type=radio]),
-        select,
-        textarea {
+        > button,
+        > input:not([type=checkbox], [type=radio]),
+        > select,
+        > textarea {
           --pico-border-width: 1px;
-          --pico-form-element-spacing-vertical: 0.2rem;
-          --pico-form-element-spacing-horizontal: 0.4rem;
-          margin: -0.1rem -0.4rem;
+          --pico-form-element-spacing-vertical: var(--form-element-spacing-vertical-small);
+          --pico-form-element-spacing-horizontal: var(--form-element-spacing-horizontal-small);
+          margin: -0.1rem calc(var(--form-element-spacing-horizontal-small) * -1);
         }
+
+        > input:is([type=checkbox], [type=radio]) {
+          margin-inline-end: 0;
+        }
+      }
+
+      td {
+        button,
+        details,
+        fieldset[role="group"],
+        fieldset {
+          margin-bottom: 0;
+        }
+      }
+
+      details.dropdown {
+        [role="group"] button,
+        button,
+        input:not([type=checkbox], [type=radio]),
+        select {
+          --pico-border-width: 1px;
+          --pico-form-element-spacing-vertical: var(--form-element-spacing-vertical-small);
+          --pico-form-element-spacing-horizontal: var(--form-element-spacing-horizontal-small);
+        }
+      }
+
+      details.dropdown.simple {
+        width: fit-content;
+
+        > summary {
+          --pico-form-element-spacing-vertical: 0.3em;
+          --pico-form-element-spacing-horizontal: 0.5em;
+          margin-block: calc(var(--pico-form-element-spacing-vertical) * -0.5);
+
+          &::after {
+            display: none;
+          }
+        }
+      }
+
+      button.icon-chevron::after {
+        content: "";
+        background: var(--pico-icon-chevron);
+        background-size: 100% 100%;
+        width: 100%;
+        height: 100%;
+        display: block;
+        transform: rotate(-90deg);
+        position: absolute;
+        left: 0;
+        top: 0;
       }
 
       #breadcrumbs {
@@ -61,12 +122,18 @@
         }
       }
 
+      .icon-chevron {
+        width: 1.5rem !important;
+        position: relative;
+      }
+
       .offscreen {
-        position: absolute;
-        left: -9999px;
-        pointer-events: none;
         height: 1px;
         width: 1px;
+        position: absolute;
+        left: -1000px;
+        top: -1000px;
+        pointer-events: none;
         overflow: hidden;
       }
 
@@ -75,7 +142,6 @@
       }
     </style>
   {% endif %}
-</style>
 </head>
 <body>
   <nav class="container-fluid">
@@ -102,11 +168,6 @@
   {% if ctx.csr == false %}
     <script nonce="{{ ctx.nonce }}" src="/static/idiomorph@0.7.4.js"></script>
     <script nonce="{{ ctx.nonce }}" src="/static/ssr@c3ed8cb.js"></script>
-    <script nonce="{{ ctx.nonce }}">
-      function notification(message) {
-        return `<div class="notification" data-init="@debounce(@destroy(el), 3000)" data-swap="append:#notifications">${message}</div>`
-      }
-    </script>
   {% endif %}
   {% block extra_scripts %}{% endblock %}
 </body>

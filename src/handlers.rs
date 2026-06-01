@@ -1,5 +1,6 @@
-use axum::routing::get;
+use axum::routing::{get, post};
 
+mod action;
 mod auth;
 mod blob;
 mod browse;
@@ -14,9 +15,11 @@ pub fn routes(state: super::AppState) -> axum::Router {
     .route("/auth/callback", get(auth::callback))
     .route("/auth/login", get(auth::login))
     .route("/auth/logout", get(auth::logout))
-    .route("/{username}/browse", get(browse::root))
-    .route("/{username}/browse/", get(browse::root))
-    .route("/{username}/browse/{*file}", get(browse::directory))
+    .route("/{username}/action", post(action::action_from_root))
+    .route("/{username}/action/{*file}", post(action::action))
+    .route("/{username}/browse", get(browse::browse_from_root))
+    .route("/{username}/browse/", get(browse::browse_from_root))
+    .route("/{username}/browse/{*file}", get(browse::browse))
     .route("/{username}/blob/{*file}", get(blob::get))
     .route("/{username}/raw/{*file}", get(raw::get))
     .with_state(state)

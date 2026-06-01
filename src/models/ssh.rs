@@ -8,6 +8,12 @@ use tokio::sync::{Mutex, mpsc, oneshot};
 type Result<T> = std::result::Result<T, super::Error>;
 
 enum SshCommand {
+    MoveTo {
+        rel_path: String,
+        from: String,
+        to: String,
+        respond_to: oneshot::Sender<Result<FileEntry>>,
+    },
     ReadChunk {
         rel_path: String,
         start: u64,
@@ -71,9 +77,10 @@ async fn spawn(mut rx: mpsc::Receiver<SshCommand>, ssh: ssh2::Session) -> Result
         while let Some(command) = rx.recv().await {
             #[rustfmt::skip]
             match command {
-                SshCommand::ReadChunk { rel_path, start, end, respond_to } => respond_to.send(super::sftp::readchunk(&sftp, &home, &rel_path, start, end)).ok(),
-                SshCommand::ReadDir { rel_path, respond_to } => respond_to.send(super::sftp::readdir(&sftp, &home, &rel_path)).ok(),
-                SshCommand::ReadPlain { rel_path, max_size, respond_to } => respond_to.send(super::sftp::readplain(&sftp, &home, &rel_path, max_size)).ok(),
+                SshCommand::ReadChunk { rel_path, start, end, respond_to } => respond_to.send(super::sftp::read_chunk(&sftp, &home, &rel_path, start, end)).ok(),
+                SshCommand::ReadDir { rel_path, respond_to } => respond_to.send(super::sftp::read_dir(&sftp, &home, &rel_path)).ok(),
+                SshCommand::ReadPlain { rel_path, max_size, respond_to } => respond_to.send(super::sftp::read_plain(&sftp, &home, &rel_path, max_size)).ok(),
+                SshCommand::MoveTo { rel_path, from, to, respond_to } => respond_to.send(super::sftp::move_to(&sftp, &home, &rel_path, &from, &to)).ok(),
             };
         }
     }
@@ -111,7 +118,22 @@ impl SshCommander {
         }
     }
 
-    pub async fn readchunk(
+    pub async fn move_to(&self, rel_path: &str, from: &str, to: &str) -> Result<FileEntry> {
+        let (tx, rx) = oneshot::channel();
+        self.tx
+            .send(SshCommand::MoveTo {
+                rel_path: rel_path.to_string(),
+                from: from.to_string(),
+                to: to.to_string(),
+                respond_to: tx,
+            })
+            .await
+            .map_err(|_| super::Error::Ssh("Failed to send move_to response".into()))?;
+        rx.await
+            .map_err(|_| super::Error::Ssh("Failed to receive move_to response".into()))?
+    }
+
+    pub async fn read_chunk(
         &self,
         rel_path: &str,
         start: u64,
@@ -131,11 +153,11 @@ impl SshCommander {
             .map_err(|_| super::Error::Ssh("Failed to receive readchunk response".into()))?
     }
 
-    pub async fn readdir(&self, rel_dir: &str) -> Result<Vec<FileEntry>> {
+    pub async fn read_dir(&self, rel_path: &str) -> Result<Vec<FileEntry>> {
         let (tx, rx) = oneshot::channel();
         self.tx
             .send(SshCommand::ReadDir {
-                rel_path: rel_dir.to_string(),
+                rel_path: rel_path.to_string(),
                 respond_to: tx,
             })
             .await
@@ -144,7 +166,7 @@ impl SshCommander {
             .map_err(|_| super::Error::Ssh("Failed to receive readdir response".into()))?
     }
 
-    pub async fn readplain(&self, rel_path: &str, max_size: u64) -> Result<(FileEntry, Vec<u8>)> {
+    pub async fn read_plain(&self, rel_path: &str, max_size: u64) -> Result<(FileEntry, Vec<u8>)> {
         let (tx, rx) = oneshot::channel();
         self.tx
             .send(SshCommand::ReadPlain {

@@ -1,0 +1,65 @@
+use crate::helpers::*;
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ActionFormAction {
+    Copy,
+    Delete,
+    MoveTo,
+}
+
+#[derive(Deserialize)]
+pub struct ActionForm {
+    action: ActionFormAction,
+    id: Vec<String>,
+    name: Vec<String>,
+}
+
+pub async fn action(
+    State(app): State<AppState>,
+    Path((_, rel_dir)): Path<(String, String)>,
+    ctx: RequestContext,
+    session: Session,
+    url: OriginalUri,
+    QsForm(form): QsForm<ActionForm>,
+) -> HttpResult {
+    let Ok(Some(username)) = session.get::<String>("username").await else {
+        return login(&url);
+    };
+
+    if form.id.len() != form.name.len() {
+        return Err("Mismatch between id and name".to_string().into());
+    }
+
+    let ssh = app.ssh_connection_pool.open(&username).await?;
+    match form.action {
+        ActionFormAction::Copy => todo!(),
+        ActionFormAction::Delete => todo!(),
+        ActionFormAction::MoveTo => {
+            for (id, name) in form.id.iter().zip(&form.name) {
+                ssh.move_to(&rel_dir, id, name).await?;
+            }
+        }
+    };
+
+    super::browse::browse(State(app), Path((username, rel_dir)), ctx, session, url).await
+}
+
+pub async fn action_from_root(
+    state: State<AppState>,
+    Path(username): Path<String>,
+    ctx: RequestContext,
+    session: Session,
+    url: OriginalUri,
+    form: QsForm<ActionForm>,
+) -> HttpResult {
+    action(
+        state,
+        Path((username, String::new())),
+        ctx,
+        session,
+        url,
+        form,
+    )
+    .await
+}

@@ -10,7 +10,7 @@ pub struct Page {
     rel_dir: String,
 }
 
-pub async fn directory(
+pub async fn browse(
     State(app): State<AppState>,
     Path((_, rel_dir)): Path<(String, String)>,
     ctx: RequestContext,
@@ -22,7 +22,7 @@ pub async fn directory(
     };
 
     let ssh = app.ssh_connection_pool.open(&username).await?;
-    let mut files = ssh.readdir(&rel_dir).await?;
+    let mut files = ssh.read_dir(&rel_dir).await?;
     files.sort_by(|a, b| (b.is_dir, a.name.to_lowercase()).cmp(&(a.is_dir, b.name.to_lowercase())));
 
     let page = Page {
@@ -39,12 +39,12 @@ pub async fn directory(
     Ok(Html(page.render()?).into_response())
 }
 
-pub async fn root(
+pub async fn browse_from_root(
     state: State<AppState>,
     Path(username): Path<String>,
     ctx: RequestContext,
     session: Session,
     url: OriginalUri,
 ) -> HttpResult {
-    directory(state, Path((username, String::new())), ctx, session, url).await
+    browse(state, Path((username, String::new())), ctx, session, url).await
 }

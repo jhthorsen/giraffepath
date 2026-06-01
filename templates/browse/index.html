@@ -15,29 +15,60 @@
         <th>&nbsp;</th>
         <th>Name</th>
         <th>Size</th>
+        <th>&nbsp;</th>
         <th>Changed</th>
       </tr>
     </thead>
     <tbody>
       {% for file in files %}
-        <tr>
-          {% if file.is_dir %}
-            <td><input role="toggle" type="checkbox" name="files[]" value="{{ file.rel_path }}"></td>
-            <td><a href="/{{ username }}/browse/{{ file.rel_path }}" title="{{ file.name }}"><span>📁</span> {{ file.name }}</a></td>
-            <td>&mdash;</td>
-            <td>{{ file.mtime_human() }}</td>
-          </li>
-          {% else %}
-            <td><input role="toggle" type="checkbox" name="files[]" value="{{ file.rel_path }}"></td>
-            <td><a href="/{{ username }}/blob/{{ file.rel_path }}" title="{{ file.name }}"><span>📄</span> {{ file.name }}</a></td>
-            <td>{{ file.size_human() }}</td>
-            <td>{{ file.mtime_human() }}</td>
-          {% endif %}
+        <tr data-name="{{ file.name }}">
+          <td>
+            <input role="toggle" type="checkbox" name="id[]" value="{{ file.rel_path }}">
+          </td>
+          <td>
+            {% if file.is_dir %}
+              <a href="/{{ username }}/browse/{{ file.rel_path }}" title="{{ file.name }}"><span>📁</span> {{ file.name }}</a>
+            {% else %}
+              <a href="/{{ username }}/blob/{{ file.rel_path }}" title="{{ file.name }}"><span>📄</span> {{ file.name }}</a>
+            {% endif %}
+          </td>
+          <td>{{ file.size_human() }}</td>
+          <td>
+            <details class="dropdown simple" aria-label="More actions">
+              <summary data-init on:click="Giraffepath.showBrowserDropdown(el, evt)">⋮</summary>
+            </details>
+          </td>
+          <td>{{ file.mtime_human() }}</td>
         </tr>
       {% endfor %}
     </tbody>
   </table>
+  <ul id="browser_file_dropdown" hidden>
+    <li>
+      <form action="/{{ username }}/action/{{ rel_dir }}" method="post" data-history="none">
+        <fieldset role="group">
+          <input name="name[]" type="text" autocomplete="none" required>
+          <button type="submit" name="action" value="move_to" class="icon-chevron" aria-label="Rename file" title="Rename file"><span class="offscreen">Rename</span></button>
+        </fieldset>
+        <input name="id[]" type="hidden">
+      </form>
+    </li>
+  </ul>
 </main>
+
+<script nonce="{{ ctx.nonce }}">
+Giraffepath.showBrowserDropdown = (el, evt) => {
+  const $ul = document.getElementById('browser_file_dropdown')
+  $ul.setAttribute('hidden', 'hidden')
+
+  const name = el.closest('tr').dataset.name
+  for (const $i of $ul.querySelectorAll('[name="id[]"]')) $i.value = name
+  for (const $i of $ul.querySelectorAll('[name="name[]"]')) $i.value = $i.placeholder = name
+
+  el.closest('details').appendChild($ul)
+  $ul.removeAttribute('hidden')
+}
+</script>
 
 <style nonce="{{ ctx.nonce }}">
 .browser-page {
@@ -47,6 +78,11 @@
   }
 
   table {
+    th,
+    td {
+      padding: calc(var(--pico-spacing) / 2) calc(var(--pico-spacing) / 3);
+    }
+
     td {
       white-space: nowrap;
     }
@@ -68,6 +104,15 @@
       display: block;
       overflow: hidden;
       text-overflow: ellipsis;
+    }
+  }
+
+  #browser_file_dropdown {
+    right: 0;
+    left: auto;
+
+    fieldset {
+      min-width: 200px;
     }
   }
 }

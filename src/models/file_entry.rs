@@ -54,7 +54,7 @@ impl FileEntry {
     }
 
     pub fn size_human(&self) -> String {
-        const UNITS: &[&str] = &["B", "kB", "MB", "GB", "TB"];
+        const UNITS: &[&str] = &["", "kB", "MB", "GB", "TB"];
         let mut v = self.size as f64;
         let mut i = 0;
         while v >= 1024.0 && i < UNITS.len() - 1 {
@@ -63,7 +63,7 @@ impl FileEntry {
         }
 
         if i == 0 {
-            format!("{} B", self.size)
+            format!("{:.1} kB", self.size as f32 / 1024.0)
         } else {
             format!("{v:.1} {}", UNITS[i])
         }

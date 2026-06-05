@@ -1,10 +1,11 @@
+use crate::ioerr;
 use crate::models::error::Error;
 use askama::Template;
 use std::path::{Path, PathBuf};
 
 type Result<T> = std::result::Result<T, Error>;
 
-#[derive(Template)]
+#[derive(Debug, Template)]
 #[template(path = "trash/trash_info.ini.j2")]
 pub struct TrashInfo {
     pub id: String,
@@ -35,7 +36,7 @@ impl TrashInfo {
         }
 
         if info.orig_path == PathBuf::new() {
-            return Err(Error::Io(format!("Trash info {id:?} is missing Path=")));
+            return Err(ioerr!(info.orig_path, "Trash info is missing Path="));
         }
 
         Ok(info)
@@ -46,7 +47,7 @@ impl TrashInfo {
             id: path
                 .file_name()
                 .map(|n| n.to_string_lossy().to_string())
-                .ok_or_else(|| Error::Io("Unable to get trash basename".into()))?,
+                .ok_or_else(|| ioerr!(path, "Unable to get trash basename"))?,
             orig_path: path.to_path_buf(),
             deletion_date: time::OffsetDateTime::now_utc(),
         })

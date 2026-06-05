@@ -1,4 +1,4 @@
-use crate::models::error::Error;
+use crate::{ioerr, models::error::Error};
 use std::path::Path;
 
 const MAX_PLAIN_TEXT_SIZE: u64 = 2 * 1024 * 1024;
@@ -79,9 +79,9 @@ impl FileEntry {
             name: path
                 .file_name()
                 .map(|n| n.to_string_lossy().to_string())
-                .ok_or_else(|| Error::Io("Unable to get basename | {path:?}".into()))?,
+                .ok_or_else(|| ioerr!(path, "Unable to get basename"))?,
             rel_path: calculate_rel_path(home, path)
-                .ok_or(Error::Io(format!("Unable to get relative path | {path:?}")))?,
+                .ok_or(ioerr!(path, "Unable to get relative path"))?,
             is_dir: stat.is_dir(),
             mtime: stat.mtime,
             size: stat.size.unwrap_or(0),

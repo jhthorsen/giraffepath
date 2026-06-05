@@ -1,16 +1,14 @@
 #[derive(Debug)]
 pub enum Error {
-    Io(String),
+    Io((String, String)),
     Ssh(String),
-    Sftp(String),
 }
 
 impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Error::Io(err) => write!(f, "{err}"),
+            Error::Io((file, err)) => write!(f, "{err} | {file}"),
             Error::Ssh(err) => write!(f, "{err}"),
-            Error::Sftp(err) => write!(f, "{err}"),
         }
     }
 }
@@ -23,9 +21,10 @@ impl From<ssh2::Error> for Error {
 
 impl From<std::io::Error> for Error {
     fn from(err: std::io::Error) -> Self {
-        Error::Io(err.to_string())
+        Error::Io(("null".to_string(), err.to_string()))
     }
 }
+
 #[macro_export]
 macro_rules! assert_err {
     ($result:expr, $expected:expr) => {
@@ -37,5 +36,12 @@ macro_rules! assert_err {
                 }
             }
         }
+    };
+}
+
+#[macro_export]
+macro_rules! ioerr {
+    ($file:expr, $err:expr) => {
+        Error::Io(($file.to_str().unwrap_or("null").into(), $err.to_string()))
     };
 }

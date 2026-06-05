@@ -16,6 +16,7 @@ pub fn routes(state: super::AppState) -> axum::Router {
     .route("/auth/login", get(auth::login))
     .route("/auth/logout", get(auth::logout))
     .route("/{username}/action", post(action::action_from_root))
+    .route("/{username}/action/", post(action::action_from_root))
     .route("/{username}/action/{*file}", post(action::action))
     .route("/{username}/browse", get(browse::browse_from_root))
     .route("/{username}/browse/", get(browse::browse_from_root))

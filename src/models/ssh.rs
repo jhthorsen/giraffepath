@@ -1,4 +1,4 @@
-use super::FileEntry;
+use super::{FileEntry, TrashInfo};
 use crate::helpers::env_or;
 use std::net::TcpStream;
 use std::path::PathBuf;
@@ -28,6 +28,14 @@ enum SshCommand {
         rel_path: PathBuf,
         max_size: u64,
         respond_to: oneshot::Sender<Result<(FileEntry, Vec<u8>)>>,
+    },
+    RestoreFromTrash {
+        id: String,
+        respond_to: oneshot::Sender<std::result::Result<FileEntry, super::error::Error>>,
+    },
+    SendToTrash {
+        rel_path: PathBuf,
+        respond_to: oneshot::Sender<Result<TrashInfo>>,
     },
 }
 
@@ -81,6 +89,8 @@ async fn spawn(mut rx: mpsc::Receiver<SshCommand>, ssh: ssh2::Session) -> Result
                 SshCommand::ReadChunk { rel_path, start, end, respond_to } => respond_to.send(super::sftp::read_chunk(&sftp, &home, &rel_path, start, end)).ok(),
                 SshCommand::ReadDir { rel_path, respond_to } => respond_to.send(super::sftp::read_dir(&sftp, &home, &rel_path)).ok(),
                 SshCommand::ReadPlain { rel_path, max_size, respond_to } => respond_to.send(super::sftp::read_plain(&sftp, &home, &rel_path, max_size)).ok(),
+                SshCommand::RestoreFromTrash { id, respond_to } => respond_to.send(super::sftp::restore_from_trash(&sftp, &home, &id)).ok(),
+                SshCommand::SendToTrash { rel_path, respond_to } => respond_to.send(super::sftp::send_to_trash(&sftp, &home, &rel_path)).ok(),
             };
         }
     }
@@ -171,6 +181,32 @@ impl SshCommander {
             .send(SshCommand::ReadPlain {
                 rel_path: rel_path.to_path_buf(),
                 max_size,
+                respond_to: tx,
+            })
+            .await
+            .map_err(|_| super::Error::Ssh("Failed to send readplain response".into()))?;
+        rx.await
+            .map_err(|_| super::Error::Ssh("Failed to receive readplain response".into()))?
+    }
+
+    pub async fn restore_from_trash(&self, id: &str) -> Result<FileEntry> {
+        let (tx, rx) = oneshot::channel();
+        self.tx
+            .send(SshCommand::RestoreFromTrash {
+                id: id.to_string(),
+                respond_to: tx,
+            })
+            .await
+            .map_err(|_| super::Error::Ssh("Failed to send readplain response".into()))?;
+        rx.await
+            .map_err(|_| super::Error::Ssh("Failed to receive readplain response".into()))?
+    }
+
+    pub async fn send_to_trash(&self, rel_path: &Path) -> Result<TrashInfo> {
+        let (tx, rx) = oneshot::channel();
+        self.tx
+            .send(SshCommand::SendToTrash {
+                rel_path: rel_path.to_path_buf(),
                 respond_to: tx,
             })
             .await

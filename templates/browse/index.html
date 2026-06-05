@@ -47,10 +47,19 @@
     <li>
       <form action="/{{ username }}/action/{{ rel_dir }}" method="post" data-history="none">
         <fieldset role="group">
-          <input name="name[]" type="text" autocomplete="none" required>
+          <input type="text" name="name[]" autocomplete="none" required>
           <button type="submit" name="action" value="move_to" class="icon-chevron" aria-label="Rename file" title="Rename file"><span class="offscreen">Rename</span></button>
         </fieldset>
-        <input name="id[]" type="hidden">
+        <input type="hidden" name="id[]">
+      </form>
+    </li>
+    <li>
+      <form action="/{{ username }}/action/{{ rel_dir }}" method="post" data-history="none">
+        <fieldset role="group">
+          <input type="hidden" name="name[]" autocomplete="none" required>
+          <button type="submit" name="action" value="trash" class="outline secondary" aria-label="Move file to Trash" title="Move file to Trash">Trash</button>
+        </fieldset>
+        <input type="hidden" name="id[]">
       </form>
     </li>
   </ul>

@@ -80,7 +80,7 @@ impl FileEntry {
                 .file_name()
                 .map(|n| n.to_string_lossy().to_string())
                 .ok_or_else(|| Error::Io("Unable to get basename | {path:?}".into()))?,
-            rel_path: calculate_rel_path(home, &path)
+            rel_path: calculate_rel_path(home, path)
                 .ok_or(Error::Io(format!("Unable to get relative path | {path:?}")))?,
             is_dir: stat.is_dir(),
             mtime: stat.mtime,

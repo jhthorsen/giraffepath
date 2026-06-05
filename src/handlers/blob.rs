@@ -1,4 +1,5 @@
 use crate::helpers::*;
+use std::path::PathBuf;
 
 #[derive(Template)]
 #[template(path = "blob/index.html")]
@@ -22,7 +23,9 @@ pub async fn get(
     };
 
     let ssh = app.ssh_connection_pool.open(&username).await?;
-    let (file, content) = ssh.read_plain(&rel_path, 1024 * 1024).await?;
+    let (file, content) = ssh
+        .read_plain(&PathBuf::from(&rel_path), 1024 * 1024)
+        .await?;
 
     let page = Page {
         username,

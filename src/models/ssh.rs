@@ -1,31 +1,31 @@
 use super::FileEntry;
 use crate::helpers::env_or;
-use std::collections::HashMap;
 use std::net::TcpStream;
+use std::path::PathBuf;
 use std::sync::Arc;
+use std::{collections::HashMap, path::Path};
 use tokio::sync::{Mutex, mpsc, oneshot};
 
 type Result<T> = std::result::Result<T, super::Error>;
 
 enum SshCommand {
     MoveTo {
-        rel_path: String,
-        from: String,
-        to: String,
+        rel_path: PathBuf,
+        to: PathBuf,
         respond_to: oneshot::Sender<Result<FileEntry>>,
     },
     ReadChunk {
-        rel_path: String,
+        rel_path: PathBuf,
         start: u64,
         end: Option<u64>,
         respond_to: oneshot::Sender<Result<(FileEntry, Vec<u8>)>>,
     },
     ReadDir {
-        rel_path: String,
+        rel_path: PathBuf,
         respond_to: oneshot::Sender<Result<Vec<FileEntry>>>,
     },
     ReadPlain {
-        rel_path: String,
+        rel_path: PathBuf,
         max_size: u64,
         respond_to: oneshot::Sender<Result<(FileEntry, Vec<u8>)>>,
     },
@@ -77,10 +77,10 @@ async fn spawn(mut rx: mpsc::Receiver<SshCommand>, ssh: ssh2::Session) -> Result
         while let Some(command) = rx.recv().await {
             #[rustfmt::skip]
             match command {
+                SshCommand::MoveTo { rel_path, to, respond_to } => respond_to.send(super::sftp::move_to(&sftp, &home, &rel_path, &to)).ok(),
                 SshCommand::ReadChunk { rel_path, start, end, respond_to } => respond_to.send(super::sftp::read_chunk(&sftp, &home, &rel_path, start, end)).ok(),
                 SshCommand::ReadDir { rel_path, respond_to } => respond_to.send(super::sftp::read_dir(&sftp, &home, &rel_path)).ok(),
                 SshCommand::ReadPlain { rel_path, max_size, respond_to } => respond_to.send(super::sftp::read_plain(&sftp, &home, &rel_path, max_size)).ok(),
-                SshCommand::MoveTo { rel_path, from, to, respond_to } => respond_to.send(super::sftp::move_to(&sftp, &home, &rel_path, &from, &to)).ok(),
             };
         }
     }
@@ -118,13 +118,12 @@ impl SshCommander {
         }
     }
 
-    pub async fn move_to(&self, rel_path: &str, from: &str, to: &str) -> Result<FileEntry> {
+    pub async fn move_to(&self, rel_path: &Path, to: &Path) -> Result<FileEntry> {
         let (tx, rx) = oneshot::channel();
         self.tx
             .send(SshCommand::MoveTo {
-                rel_path: rel_path.to_string(),
-                from: from.to_string(),
-                to: to.to_string(),
+                rel_path: rel_path.to_path_buf(),
+                to: to.to_path_buf(),
                 respond_to: tx,
             })
             .await
@@ -135,14 +134,14 @@ impl SshCommander {
 
     pub async fn read_chunk(
         &self,
-        rel_path: &str,
+        rel_path: &Path,
         start: u64,
         end: Option<u64>,
     ) -> Result<(FileEntry, Vec<u8>)> {
         let (tx, rx) = oneshot::channel();
         self.tx
             .send(SshCommand::ReadChunk {
-                rel_path: rel_path.to_string(),
+                rel_path: rel_path.into(),
                 start,
                 end,
                 respond_to: tx,
@@ -153,11 +152,11 @@ impl SshCommander {
             .map_err(|_| super::Error::Ssh("Failed to receive readchunk response".into()))?
     }
 
-    pub async fn read_dir(&self, rel_path: &str) -> Result<Vec<FileEntry>> {
+    pub async fn read_dir(&self, rel_path: &Path) -> Result<Vec<FileEntry>> {
         let (tx, rx) = oneshot::channel();
         self.tx
             .send(SshCommand::ReadDir {
-                rel_path: rel_path.to_string(),
+                rel_path: rel_path.to_path_buf(),
                 respond_to: tx,
             })
             .await
@@ -166,11 +165,11 @@ impl SshCommander {
             .map_err(|_| super::Error::Ssh("Failed to receive readdir response".into()))?
     }
 
-    pub async fn read_plain(&self, rel_path: &str, max_size: u64) -> Result<(FileEntry, Vec<u8>)> {
+    pub async fn read_plain(&self, rel_path: &Path, max_size: u64) -> Result<(FileEntry, Vec<u8>)> {
         let (tx, rx) = oneshot::channel();
         self.tx
             .send(SshCommand::ReadPlain {
-                rel_path: rel_path.to_string(),
+                rel_path: rel_path.to_path_buf(),
                 max_size,
                 respond_to: tx,
             })

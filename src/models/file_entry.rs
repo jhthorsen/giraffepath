@@ -1,3 +1,4 @@
+use crate::models::error::Error;
 use std::path::Path;
 
 const MAX_PLAIN_TEXT_SIZE: u64 = 2 * 1024 * 1024;
@@ -69,20 +70,31 @@ impl FileEntry {
         }
     }
 
-    pub(super) fn calculate_name(path: &Path) -> String {
-        path.file_name()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .to_string()
+    pub(crate) fn from_path_and_stat(
+        home: &Path,
+        path: &Path,
+        stat: &ssh2::FileStat,
+    ) -> Result<Self, Error> {
+        Ok(Self {
+            name: path
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .ok_or_else(|| Error::Io("Unable to get basename | {path:?}".into()))?,
+            rel_path: calculate_rel_path(home, &path)
+                .ok_or(Error::Io(format!("Unable to get relative path | {path:?}")))?,
+            is_dir: stat.is_dir(),
+            mtime: stat.mtime,
+            size: stat.size.unwrap_or(0),
+        })
     }
+}
 
-    pub(super) fn calculate_rel_path(home: &Path, path: &Path) -> Option<String> {
-        let home = home.to_str()?.trim_end_matches('/');
-        let rel_path = path.to_str()?;
-        rel_path
-            .strip_prefix(home)
-            .map(|s| s.trim_start_matches('/').to_string())
-    }
+fn calculate_rel_path(home: &Path, path: &Path) -> Option<String> {
+    let home = home.to_str()?.trim_end_matches('/');
+    let rel_path = path.to_str()?;
+    rel_path
+        .strip_prefix(home)
+        .map(|s| s.trim_start_matches('/').to_string())
 }
 
 #[cfg(test)]
@@ -142,17 +154,17 @@ mod tests {
         let home = PathBuf::from("/home/superwoman/");
         let path = PathBuf::from("/home/superwoman/docs/file.txt");
         assert_eq!(
-            FileEntry::calculate_rel_path(&home, &path),
+            calculate_rel_path(&home, &path),
             Some("docs/file.txt".to_string())
         );
 
         let path2 = PathBuf::from("/home/superwoman/file.txt");
         assert_eq!(
-            FileEntry::calculate_rel_path(&home, &path2),
+            calculate_rel_path(&home, &path2),
             Some("file.txt".to_string())
         );
 
         let path3 = PathBuf::from("/home/other/file.txt");
-        assert_eq!(FileEntry::calculate_rel_path(&home, &path3), None);
+        assert_eq!(calculate_rel_path(&home, &path3), None);
     }
 }

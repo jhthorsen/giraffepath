@@ -1,4 +1,5 @@
 use crate::helpers::*;
+use std::path::PathBuf;
 
 #[derive(Template)]
 #[template(path = "browse/index.html")]
@@ -22,7 +23,7 @@ pub async fn browse(
     };
 
     let ssh = app.ssh_connection_pool.open(&username).await?;
-    let mut files = ssh.read_dir(&rel_dir).await?;
+    let mut files = ssh.read_dir(&PathBuf::from(&rel_dir)).await?;
     files.sort_by(|a, b| (b.is_dir, a.name.to_lowercase()).cmp(&(a.is_dir, b.name.to_lowercase())));
 
     let page = Page {

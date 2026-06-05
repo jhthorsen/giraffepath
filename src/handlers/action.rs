@@ -1,4 +1,5 @@
 use crate::helpers::*;
+use std::path::PathBuf;
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -32,12 +33,14 @@ pub async fn action(
     }
 
     let ssh = app.ssh_connection_pool.open(&username).await?;
+    let rel_path = PathBuf::from(&rel_dir);
     match form.action {
         ActionFormAction::Copy => todo!(),
         ActionFormAction::Delete => todo!(),
         ActionFormAction::MoveTo => {
             for (id, name) in form.id.iter().zip(&form.name) {
-                ssh.move_to(&rel_dir, id, name).await?;
+                ssh.move_to(&rel_path.join(id), &PathBuf::from(name))
+                    .await?;
             }
         }
     };

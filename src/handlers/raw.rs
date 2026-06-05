@@ -1,6 +1,7 @@
 use crate::AppState;
 use crate::helpers::*;
 use axum::http::{HeaderMap, StatusCode, header};
+use std::path::PathBuf;
 
 const MAX_CHUNK_SIZE: u64 = 2 * 1024 * 1024;
 
@@ -28,7 +29,9 @@ pub async fn get(
     };
 
     let ssh = app.ssh_connection_pool.open(&username).await?;
-    let (file, content) = ssh.read_chunk(&rel_path, start, end).await?;
+    let (file, content) = ssh
+        .read_chunk(&PathBuf::from(&rel_path), start, end)
+        .await?;
 
     let status = match range.is_some() {
         true => StatusCode::PARTIAL_CONTENT,

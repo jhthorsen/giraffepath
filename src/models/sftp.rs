@@ -23,7 +23,7 @@ fn move_file(sftp: &Sftp, from: &Path, to: &Path) -> Result<()> {
         let mut dst = sftp
             .open_mode(
                 &tmp,
-                ssh2::OpenFlags::EXCLUSIVE,
+                ssh2::OpenFlags::EXCLUSIVE | ssh2::OpenFlags::WRITE,
                 0o600,
                 ssh2::OpenType::File,
             )
@@ -239,7 +239,7 @@ pub(super) fn send_to_trash(
     let mut info_fh = loop {
         match sftp.open_mode(
             info_dir.join(&info.id),
-            ssh2::OpenFlags::EXCLUSIVE,
+            ssh2::OpenFlags::EXCLUSIVE | ssh2::OpenFlags::WRITE,
             0o600,
             ssh2::OpenType::File,
         ) {

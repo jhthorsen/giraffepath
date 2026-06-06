@@ -8,7 +8,8 @@ use tokio::sync::{Mutex, mpsc, oneshot};
 
 type Result<T> = std::result::Result<T, super::Error>;
 
-enum SshCommand {
+#[derive(Debug)]
+pub(super) enum SshCommand {
     MoveTo {
         rel_path: PathBuf,
         to: PathBuf,
@@ -128,90 +129,45 @@ impl SshCommander {
         }
     }
 
+    #[rustfmt::skip]
     pub async fn move_to(&self, rel_path: &Path, to: &Path) -> Result<FileEntry> {
         let (tx, rx) = oneshot::channel();
-        self.tx
-            .send(SshCommand::MoveTo {
-                rel_path: rel_path.to_path_buf(),
-                to: to.to_path_buf(),
-                respond_to: tx,
-            })
-            .await
-            .map_err(|_| super::Error::Ssh("Failed to send move_to response".into()))?;
-        rx.await
-            .map_err(|_| super::Error::Ssh("Failed to receive move_to response".into()))?
+        self.tx.send(SshCommand::MoveTo { rel_path: rel_path.to_path_buf(), to: to.to_path_buf(), respond_to: tx }).await?;
+        rx.await.map_err(|_| super::Error::Ssh("Failed to receive MoveTo response".into()))?
     }
 
-    pub async fn read_chunk(
-        &self,
-        rel_path: &Path,
-        start: u64,
-        end: Option<u64>,
-    ) -> Result<(FileEntry, Vec<u8>)> {
+    #[rustfmt::skip]
+    pub async fn read_chunk(&self, rel_path: &Path, start: u64, end: Option<u64>) -> Result<(FileEntry, Vec<u8>)> {
         let (tx, rx) = oneshot::channel();
-        self.tx
-            .send(SshCommand::ReadChunk {
-                rel_path: rel_path.into(),
-                start,
-                end,
-                respond_to: tx,
-            })
-            .await
-            .map_err(|_| super::Error::Ssh("Failed to send readchunk response".into()))?;
-        rx.await
-            .map_err(|_| super::Error::Ssh("Failed to receive readchunk response".into()))?
+        self.tx.send(SshCommand::ReadChunk { rel_path: rel_path.into(), start, end, respond_to: tx }).await?;
+        rx.await.map_err(|_| super::Error::Ssh("Failed to receive ReadChunk".into()))?
     }
 
+    #[rustfmt::skip]
     pub async fn read_dir(&self, rel_path: &Path) -> Result<Vec<FileEntry>> {
         let (tx, rx) = oneshot::channel();
-        self.tx
-            .send(SshCommand::ReadDir {
-                rel_path: rel_path.to_path_buf(),
-                respond_to: tx,
-            })
-            .await
-            .map_err(|_| super::Error::Ssh("Failed to send readdir response".into()))?;
-        rx.await
-            .map_err(|_| super::Error::Ssh("Failed to receive readdir response".into()))?
+        self.tx.send(SshCommand::ReadDir { rel_path: rel_path.to_path_buf(), respond_to: tx }).await?;
+        rx.await.map_err(|_| super::Error::Ssh("Failed to receive ReadDir".into()))?
     }
 
+    #[rustfmt::skip]
     pub async fn read_plain(&self, rel_path: &Path, max_size: u64) -> Result<(FileEntry, Vec<u8>)> {
         let (tx, rx) = oneshot::channel();
-        self.tx
-            .send(SshCommand::ReadPlain {
-                rel_path: rel_path.to_path_buf(),
-                max_size,
-                respond_to: tx,
-            })
-            .await
-            .map_err(|_| super::Error::Ssh("Failed to send readplain response".into()))?;
-        rx.await
-            .map_err(|_| super::Error::Ssh("Failed to receive readplain response".into()))?
+        self.tx.send(SshCommand::ReadPlain { rel_path: rel_path.to_path_buf(), max_size, respond_to: tx }).await?;
+        rx.await.map_err(|_| super::Error::Ssh("Failed to receive ReadPlain".into()))?
     }
 
+    #[rustfmt::skip]
     pub async fn restore_from_trash(&self, id: &str) -> Result<FileEntry> {
         let (tx, rx) = oneshot::channel();
-        self.tx
-            .send(SshCommand::RestoreFromTrash {
-                id: id.to_string(),
-                respond_to: tx,
-            })
-            .await
-            .map_err(|_| super::Error::Ssh("Failed to send readplain response".into()))?;
-        rx.await
-            .map_err(|_| super::Error::Ssh("Failed to receive readplain response".into()))?
+        self.tx.send(SshCommand::RestoreFromTrash { id: id.to_string(), respond_to: tx }).await?;
+        rx.await.map_err(|_| super::Error::Ssh("Failed to receive RestoreFromTrash".into()))?
     }
 
+    #[rustfmt::skip]
     pub async fn send_to_trash(&self, rel_path: &Path) -> Result<TrashInfo> {
         let (tx, rx) = oneshot::channel();
-        self.tx
-            .send(SshCommand::SendToTrash {
-                rel_path: rel_path.to_path_buf(),
-                respond_to: tx,
-            })
-            .await
-            .map_err(|_| super::Error::Ssh("Failed to send readplain response".into()))?;
-        rx.await
-            .map_err(|_| super::Error::Ssh("Failed to receive readplain response".into()))?
+        self.tx.send(SshCommand::SendToTrash { rel_path: rel_path.to_path_buf(), respond_to: tx }).await?;
+        rx.await.map_err(|_| super::Error::Ssh("Failed to receive SendToTrash".into()))?
     }
 }

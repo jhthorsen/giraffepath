@@ -25,6 +25,12 @@ impl From<std::io::Error> for Error {
     }
 }
 
+impl From<tokio::sync::mpsc::error::SendError<super::ssh::SshCommand>> for Error {
+    fn from(value: tokio::sync::mpsc::error::SendError<super::ssh::SshCommand>) -> Self {
+        Error::Ssh(format!("Unable to send command to SSH | {:?}", value.0))
+    }
+}
+
 #[macro_export]
 macro_rules! assert_err {
     ($result:expr, $expected:expr) => {

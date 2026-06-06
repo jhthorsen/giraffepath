@@ -10,6 +10,11 @@ type Result<T> = std::result::Result<T, super::Error>;
 
 #[derive(Debug)]
 pub(super) enum SshCommand {
+    MakeDir {
+        rel_path: PathBuf,
+        mode: i32,
+        respond_to: oneshot::Sender<Result<()>>,
+    },
     MoveTo {
         rel_path: PathBuf,
         to: PathBuf,
@@ -86,6 +91,7 @@ async fn spawn(mut rx: mpsc::Receiver<SshCommand>, ssh: ssh2::Session) -> Result
         while let Some(command) = rx.recv().await {
             #[rustfmt::skip]
             match command {
+                SshCommand::MakeDir { rel_path, mode, respond_to } => respond_to.send(super::sftp::make_dir(&sftp, &home, &rel_path, mode)).ok(),
                 SshCommand::MoveTo { rel_path, to, respond_to } => respond_to.send(super::sftp::move_to(&sftp, &home, &rel_path, &to)).ok(),
                 SshCommand::ReadChunk { rel_path, start, end, respond_to } => respond_to.send(super::sftp::read_chunk(&sftp, &home, &rel_path, start, end)).ok(),
                 SshCommand::ReadDir { rel_path, respond_to } => respond_to.send(super::sftp::read_dir(&sftp, &home, &rel_path)).ok(),
@@ -127,6 +133,13 @@ impl SshCommander {
         } else {
             Err(super::Error::Ssh("Authentication failed".into()))
         }
+    }
+
+    #[rustfmt::skip]
+    pub async fn make_dir(&self, rel_path: &Path, mode: i32) -> Result<()> {
+        let (tx, rx) = oneshot::channel();
+        self.tx.send(SshCommand::MakeDir { rel_path: rel_path.to_path_buf(), mode, respond_to: tx }).await?;
+        rx.await.map_err(|_| super::Error::Ssh("Failed to receive MakeDir response".into()))?
     }
 
     #[rustfmt::skip]

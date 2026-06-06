@@ -50,7 +50,7 @@ fn move_file(sftp: &Sftp, from: &Path, to: &Path) -> Result<()> {
     res
 }
 
-pub(super) fn make_path(sftp: &Sftp, home: &Path, rel_path: &Path, mode: i32) -> Result<()> {
+pub(super) fn make_dir(sftp: &Sftp, home: &Path, rel_path: &Path, mode: i32) -> Result<()> {
     let path = safe_path(home, rel_path)?;
     match sftp.stat(&path) {
         Ok(stat) if stat.is_dir() => return Ok(()),
@@ -270,8 +270,8 @@ pub(super) fn send_to_trash(
 fn trash_directories(sftp: &Sftp, home: &Path) -> Result<(PathBuf, PathBuf)> {
     let files_dir = home.join(".local/share/Trash/files");
     let info_dir = home.join(".local/share/Trash/info");
-    make_path(sftp, home, Path::new(".local/share/Trash/files"), 0o700)?;
-    make_path(sftp, home, Path::new(".local/share/Trash/info"), 0o700)?;
+    make_dir(sftp, home, Path::new(".local/share/Trash/files"), 0o700)?;
+    make_dir(sftp, home, Path::new(".local/share/Trash/info"), 0o700)?;
     Ok((files_dir, info_dir))
 }
 

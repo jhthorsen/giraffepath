@@ -5,6 +5,7 @@ use std::path::PathBuf;
 #[serde(rename_all = "snake_case")]
 pub enum ActionFormAction {
     Copy,
+    MakeDir,
     MoveTo,
     Restore,
     Trash,
@@ -37,6 +38,11 @@ pub async fn action(
     let rel_path = PathBuf::from(&rel_dir);
     match form.action {
         ActionFormAction::Copy => {}
+        ActionFormAction::MakeDir => {
+            for (_, name) in form.id.iter().zip(&form.name) {
+                ssh.make_dir(&rel_path.join(name), 0o700).await?;
+            }
+        }
         ActionFormAction::MoveTo => {
             for (id, name) in form.id.iter().zip(&form.name) {
                 ssh.move_to(&rel_path.join(id), &PathBuf::from(name))
@@ -49,10 +55,8 @@ pub async fn action(
             }
         }
         ActionFormAction::Trash => {
-            for (id, name) in form.id.iter().zip(&form.name) {
-                if id == name {
-                    ssh.send_to_trash(&rel_path.join(id)).await?;
-                }
+            for (_, name) in form.id.iter().zip(&form.name) {
+                ssh.send_to_trash(&rel_path.join(name)).await?;
             }
         }
     };

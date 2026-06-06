@@ -8,7 +8,7 @@ pub struct FileEntry {
     pub name: String,
     pub rel_path: String,
     pub is_dir: bool,
-    pub mtime: Option<u64>,
+    pub mtime: Option<i64>,
     pub size: u64,
 }
 
@@ -42,11 +42,35 @@ impl FileEntry {
         self.name.starts_with('.')
     }
 
+    pub fn mtime_http(&self) -> String {
+        let dt = self
+            .mtime
+            .and_then(|ts| time::OffsetDateTime::from_unix_timestamp(ts).ok())
+            .unwrap_or(time::OffsetDateTime::UNIX_EPOCH);
+
+        let weekday = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+            [dt.weekday().number_days_from_monday() as usize];
+        let month = [
+            "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+        ][dt.month() as usize - 1];
+
+        format!(
+            "{}, {:02} {} {:04} {:02}:{:02}:{:02} GMT",
+            weekday,
+            dt.day(),
+            month,
+            dt.year(),
+            dt.hour(),
+            dt.minute(),
+            dt.second()
+        )
+    }
+
     pub fn mtime_human(&self) -> String {
         match self.mtime {
             #[rustfmt::skip]
             Some(ts) => {
-                let dt = time::OffsetDateTime::from_unix_timestamp(ts as i64)
+                let dt = time::OffsetDateTime::from_unix_timestamp(ts)
                     .unwrap_or(time::OffsetDateTime::UNIX_EPOCH);
                 format!("{:04}-{:02}-{:02} {:02}:{:02}", dt.year(), dt.month() as u8, dt.day(), dt.hour(), dt.minute())
             }
@@ -83,7 +107,7 @@ impl FileEntry {
             rel_path: calculate_rel_path(home, path)
                 .ok_or(ioerr!(path, "Unable to get relative path"))?,
             is_dir: stat.is_dir(),
-            mtime: stat.mtime,
+            mtime: stat.mtime.map(|t| t as i64),
             size: stat.size.unwrap_or(0),
         })
     }

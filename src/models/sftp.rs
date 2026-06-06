@@ -267,6 +267,44 @@ pub(super) fn send_to_trash(
     Ok(info)
 }
 
+pub(super) fn stat(sftp: &Sftp, home: &Path, rel_path: &Path) -> Result<FileEntry> {
+    let path = safe_path(home, rel_path)?;
+    FileEntry::from_path_and_stat(home, &path, &sftp.stat(&path)?)
+}
+
+pub(super) fn write_file(sftp: &Sftp, home: &Path, rel_path: &Path, content: &[u8]) -> Result<()> {
+    let path = safe_path(home, rel_path)?;
+    let tmp = path.with_file_name(format!(
+        ".{}.giraffepath",
+        path.file_name().unwrap_or_default().to_string_lossy()
+    ));
+
+    let res = (|| {
+        let mut fh = sftp
+            .open_mode(
+                &tmp,
+                ssh2::OpenFlags::EXCLUSIVE | ssh2::OpenFlags::WRITE | ssh2::OpenFlags::CREATE,
+                0o600,
+                ssh2::OpenType::File,
+            )
+            .map_err(|err| ioerr!(tmp, err))?;
+        fh.write_all(content)?;
+        sftp.rename(
+            &tmp,
+            &path,
+            Some(RenameFlags::NATIVE | RenameFlags::OVERWRITE),
+        )
+        .map_err(|err| ioerr!(path, err))?;
+        Ok(())
+    })();
+
+    if res.is_err() {
+        let _ = sftp.unlink(&tmp);
+    }
+
+    res
+}
+
 fn trash_directories(sftp: &Sftp, home: &Path) -> Result<(PathBuf, PathBuf)> {
     let files_dir = home.join(".local/share/Trash/files");
     let info_dir = home.join(".local/share/Trash/info");

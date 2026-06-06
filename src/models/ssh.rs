@@ -43,6 +43,15 @@ pub(super) enum SshCommand {
         rel_path: PathBuf,
         respond_to: oneshot::Sender<Result<TrashInfo>>,
     },
+    Stat {
+        rel_path: PathBuf,
+        respond_to: oneshot::Sender<Result<FileEntry>>,
+    },
+    WriteFile {
+        rel_path: PathBuf,
+        content: Vec<u8>,
+        respond_to: oneshot::Sender<Result<()>>,
+    },
 }
 
 #[derive(Clone)]
@@ -98,6 +107,8 @@ async fn spawn(mut rx: mpsc::Receiver<SshCommand>, ssh: ssh2::Session) -> Result
                 SshCommand::ReadPlain { rel_path, max_size, respond_to } => respond_to.send(super::sftp::read_plain(&sftp, &home, &rel_path, max_size)).ok(),
                 SshCommand::RestoreFromTrash { id, respond_to } => respond_to.send(super::sftp::restore_from_trash(&sftp, &home, &id)).ok(),
                 SshCommand::SendToTrash { rel_path, respond_to } => respond_to.send(super::sftp::send_to_trash(&sftp, &home, &rel_path)).ok(),
+                SshCommand::Stat { rel_path, respond_to } => respond_to.send(super::sftp::stat(&sftp, &home, &rel_path)).ok(),
+                SshCommand::WriteFile { rel_path, content, respond_to } => respond_to.send(super::sftp::write_file(&sftp, &home, &rel_path, &content)).ok(),
             };
         }
     }
@@ -182,5 +193,19 @@ impl SshCommander {
         let (tx, rx) = oneshot::channel();
         self.tx.send(SshCommand::SendToTrash { rel_path: rel_path.to_path_buf(), respond_to: tx }).await?;
         rx.await.map_err(|_| super::Error::Ssh("Failed to receive SendToTrash".into()))?
+    }
+
+    #[rustfmt::skip]
+    pub async fn stat(&self, rel_path: &Path) -> Result<FileEntry> {
+        let (tx, rx) = oneshot::channel();
+        self.tx.send(SshCommand::Stat { rel_path: rel_path.to_path_buf(), respond_to: tx }).await?;
+        rx.await.map_err(|_| super::Error::Ssh("Failed to receive Stat".into()))?
+    }
+
+    #[rustfmt::skip]
+    pub async fn write_file(&self, rel_path: &Path, content: Vec<u8>) -> Result<()> {
+        let (tx, rx) = oneshot::channel();
+        self.tx.send(SshCommand::WriteFile { rel_path: rel_path.to_path_buf(), content, respond_to: tx }).await?;
+        rx.await.map_err(|_| super::Error::Ssh("Failed to receive WriteFile".into()))?
     }
 }

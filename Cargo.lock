@@ -591,6 +591,7 @@ dependencies = [
  "askama",
  "async-trait",
  "axum",
+ "base64",
  "chrono",
  "dotenv",
  "mime_guess",

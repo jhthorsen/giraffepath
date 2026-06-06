@@ -1,0 +1,243 @@
+use crate::helpers::*;
+use crate::models::ssh::SshCommander;
+use axum::body::Bytes;
+use axum::http::{HeaderMap, Method, StatusCode, header};
+use std::path::PathBuf;
+
+type DavResult = Result<Response, Response>;
+
+#[derive(Template)]
+#[template(path = "webdav/propfind.xml")]
+pub struct PropFind {
+    files: Vec<crate::models::FileEntry>,
+}
+
+macro_rules! err {
+    ($friendly:expr) => {
+        |err| {
+            tracing::error!(friendly = $friendly.to_string(), error = err.to_string());
+            (StatusCode::INTERNAL_SERVER_ERROR, $friendly.to_string()).into_response()
+        }
+    };
+}
+
+fn destination(headers: &HeaderMap) -> Option<String> {
+    // Destination: http://host/webdav/some/path
+    let dest = headers.get("Destination")?.to_str().ok()?;
+    let rel = dest
+        .find("/webdav/")
+        .map(|pos| &dest[pos + "/webdav/".len()..])?;
+    Some(urlencoding::decode(rel).ok()?.into_owned())
+}
+
+async fn respond_to_copy(ssh: &SshCommander, headers: &HeaderMap, rel_path: &str) -> DavResult {
+    let dest = destination(headers).ok_or_else(|| StatusCode::BAD_REQUEST.into_response())?;
+    #[rustfmt::skip]
+    let src = ssh.stat(&PathBuf::from(rel_path)).await
+        .map_err(|_| StatusCode::NOT_FOUND.into_response())?;
+
+    if src.is_dir {
+        return Err((
+            StatusCode::NOT_IMPLEMENTED,
+            "Directory copy is not supported",
+        )
+            .into_response());
+    }
+
+    let (_, content) = ssh
+        .read_chunk(&PathBuf::from(rel_path), 0, None)
+        .await
+        .map_err(err!("Can't read source file"))?;
+
+    let existed = ssh.stat(&PathBuf::from(&dest)).await.is_ok();
+    ssh.write_file(&PathBuf::from(&dest), content)
+        .await
+        .map_err(err!("Can't write destination"))?;
+
+    let status = if existed {
+        StatusCode::NO_CONTENT
+    } else {
+        StatusCode::CREATED
+    };
+
+    Ok((status, "").into_response())
+}
+
+async fn respond_to_delete(ssh: &SshCommander, rel_path: &str) -> DavResult {
+    ssh.send_to_trash(&PathBuf::from(rel_path))
+        .await
+        .map_err(err!("Can't delete"))?;
+    Ok((StatusCode::NO_CONTENT, "").into_response())
+}
+
+async fn respond_to_get(ssh: &SshCommander, rel_path: &str) -> DavResult {
+    // TODO Add streaming of response
+    let Ok((file, content)) = ssh
+        .read_small_file(&PathBuf::from(rel_path), u64::MAX)
+        .await
+    else {
+        return Ok((StatusCode::NOT_FOUND, "File not found").into_response());
+    };
+
+    let mut response = (StatusCode::OK, content).into_response();
+    if let Ok(ct) = header::HeaderValue::from_str(file.guess_mime().as_ref()) {
+        response.headers_mut().insert(header::CONTENT_TYPE, ct);
+    }
+    if let Ok(cd) = header::HeaderValue::from_str(&format!("inline; filename=\"{}\"", file.name)) {
+        response
+            .headers_mut()
+            .insert(header::CONTENT_DISPOSITION, cd);
+    }
+    Ok(response)
+}
+
+async fn respond_to_head(ssh: &SshCommander, rel_path: &str) -> DavResult {
+    let Ok((file, _)) = ssh.read_chunk(&PathBuf::from(rel_path), 0, Some(1)).await else {
+        return Ok((StatusCode::NOT_FOUND, "File not found").into_response());
+    };
+
+    let mut response = StatusCode::OK.into_response();
+    if let Ok(ct) = header::HeaderValue::from_str(file.guess_mime().as_ref()) {
+        response.headers_mut().insert(header::CONTENT_TYPE, ct);
+    }
+    if let Ok(cd) = header::HeaderValue::from_str(&format!("inline; filename=\"{}\"", file.name)) {
+        response
+            .headers_mut()
+            .insert(header::CONTENT_DISPOSITION, cd);
+    }
+    Ok(response)
+}
+
+async fn respond_to_mkcol(ssh: &SshCommander, rel_path: &str) -> DavResult {
+    ssh.make_dir(&PathBuf::from(rel_path), 0o755)
+        .await
+        .map_err(err!("Can't create directory"))?;
+    Ok((StatusCode::CREATED, "").into_response())
+}
+
+async fn respond_to_move(ssh: &SshCommander, headers: &HeaderMap, rel_path: &str) -> DavResult {
+    let dest = destination(headers).ok_or_else(|| {
+        (
+            StatusCode::BAD_REQUEST,
+            "Missing or invalid Destination header",
+        )
+            .into_response()
+    })?;
+
+    let existed = ssh.stat(&PathBuf::from(&dest)).await.is_ok();
+
+    // Prefix dest with '/' so move_to resolves it relative to home,
+    // not relative to the source directory.
+    ssh.move_to(&PathBuf::from(rel_path), &PathBuf::from(format!("/{dest}")))
+        .await
+        .map_err(err!("Can't move"))?;
+
+    let status = if existed {
+        StatusCode::NO_CONTENT
+    } else {
+        StatusCode::CREATED
+    };
+    Ok((status, "").into_response())
+}
+
+async fn respond_to_propfind(ssh: &SshCommander, headers: &HeaderMap, rel_path: &str) -> DavResult {
+    let depth = headers
+        .get("Depth")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.parse::<u8>().ok())
+        .unwrap_or(1)
+        .min(1);
+
+    let entry = ssh
+        .stat(&PathBuf::from(rel_path))
+        .await
+        .map_err(|_| (StatusCode::NOT_FOUND, "Not found").into_response())?;
+
+    let mut resources = vec![entry.clone()];
+
+    if depth >= 1 && entry.is_dir {
+        let mut children = ssh
+            .read_dir(&PathBuf::from(rel_path))
+            .await
+            .map_err(err!("Can't read directory"))?;
+        children.sort_by(|a, b| {
+            (b.is_dir, a.name.to_lowercase()).cmp(&(a.is_dir, b.name.to_lowercase()))
+        });
+        for child in children {
+            resources.push(child);
+        }
+    }
+
+    let xml = PropFind { files: resources };
+    let body = xml.render().map_err(err!("Can't render XML"))?;
+    let ct = header::HeaderValue::from_static("application/xml; charset=\"utf-8\"");
+    Ok((StatusCode::MULTI_STATUS, [(header::CONTENT_TYPE, ct)], body).into_response())
+}
+
+async fn respond_to_put(ssh: &SshCommander, rel_path: &str, body: Bytes) -> DavResult {
+    let existed = ssh.stat(&PathBuf::from(rel_path)).await.is_ok();
+    ssh.write_file(&PathBuf::from(rel_path), body.to_vec())
+        .await
+        .map_err(err!("Can't write file"))?;
+    let status = if existed {
+        StatusCode::NO_CONTENT
+    } else {
+        StatusCode::CREATED
+    };
+    Ok((status, "").into_response())
+}
+
+pub async fn serve(
+    State(app): State<AppState>,
+    Path(rel_path): Path<String>,
+    method: Method,
+    headers: HeaderMap,
+    body: Bytes,
+) -> DavResult {
+    if method.as_str() == "OPTIONS" {
+        let dav = (header::HeaderName::from_static("dav"), "1, 2");
+        let allow = (
+            header::ALLOW,
+            "OPTIONS, GET, HEAD, PUT, DELETE, MKCOL, MOVE, COPY, PROPFIND",
+        );
+        return Ok((StatusCode::OK, [allow, dav], "").into_response());
+    }
+
+    let (username, password) = extract_basic_auth(&headers).unwrap_or_default();
+    if username.is_empty() || !app.authenticate(&username, &password) {
+        return Err((
+            StatusCode::UNAUTHORIZED,
+            [(header::WWW_AUTHENTICATE, "Basic realm=\"giraffepath\"")],
+            "Invalid username or password",
+        )
+            .into_response());
+    }
+
+    let ssh = app
+        .ssh_connection_pool
+        .open(&username)
+        .await
+        .map_err(err!("Can't open connection"))?;
+
+    match method.as_str() {
+        "PROPFIND" => respond_to_propfind(&ssh, &headers, &rel_path).await,
+        "GET" => respond_to_get(&ssh, &rel_path).await,
+        "HEAD" => respond_to_head(&ssh, &rel_path).await,
+        "COPY" => respond_to_copy(&ssh, &headers, &rel_path).await,
+        "DELETE" => respond_to_delete(&ssh, &rel_path).await,
+        "MKCOL" => respond_to_mkcol(&ssh, &rel_path).await,
+        "MOVE" => respond_to_move(&ssh, &headers, &rel_path).await,
+        "PUT" => respond_to_put(&ssh, &rel_path, body).await,
+        #[rustfmt::skip]
+        method => Ok((StatusCode::METHOD_NOT_ALLOWED, format!("Method {} not allowed", method)).into_response()),
+    }
+}
+
+pub async fn serve_from_root(
+    state: State<AppState>,
+    method: Method,
+    headers: HeaderMap,
+    body: Bytes,
+) -> DavResult {
+    serve(state, Path(String::new()), method, headers, body).await
+}

@@ -3,7 +3,7 @@ use std::path::Path;
 
 const MAX_PLAIN_TEXT_SIZE: u64 = 2 * 1024 * 1024;
 
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct FileEntry {
     pub name: String,
     pub rel_path: String,

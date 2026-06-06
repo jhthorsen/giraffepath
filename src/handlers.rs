@@ -1,4 +1,4 @@
-use axum::routing::{get, post};
+use axum::routing::{any, get, post};
 
 mod action;
 mod auth;
@@ -6,6 +6,7 @@ mod blob;
 mod browse;
 mod raw;
 mod static_files;
+mod webdav;
 
 #[rustfmt::skip]
 pub fn routes(state: super::AppState) -> axum::Router {
@@ -23,6 +24,9 @@ pub fn routes(state: super::AppState) -> axum::Router {
     .route("/{username}/browse/{*file}", get(browse::browse))
     .route("/{username}/blob/{*file}", get(blob::get))
     .route("/{username}/raw/{*file}", get(raw::get))
+    .route("/webdav", any(webdav::serve_from_root))
+    .route("/webdav/", any(webdav::serve_from_root))
+    .route("/webdav/{*file}", any(webdav::serve))
     .with_state(state)
 }
 

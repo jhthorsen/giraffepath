@@ -1,8 +1,11 @@
 pub use crate::{AppState, request_context::RequestContext};
 pub use askama::Template;
 pub use axum::extract::{OriginalUri, Path, Query, State};
+use axum::http::HeaderMap;
 use axum::http::StatusCode;
 pub use axum::response::{Html, IntoResponse, Redirect, Response};
+use base64::{Engine as _, engine::general_purpose::STANDARD as B64};
+use reqwest::header;
 pub use serde::Deserialize;
 pub use serde_qs::axum::QsForm;
 pub use tower_sessions::Session;
@@ -76,6 +79,18 @@ impl IntoResponse for ErrorTemplate {
 
 pub fn env_or(key: &str, fallback: &str) -> String {
     std::env::var(key).unwrap_or_else(|_| fallback.to_string())
+}
+
+pub fn extract_basic_auth(headers: &HeaderMap) -> Option<(String, String)> {
+    let basic_auth = headers
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("Basic "))?;
+    let basic_auth = B64.decode(basic_auth).ok()?;
+    let basic_auth = String::from_utf8_lossy(&basic_auth);
+    basic_auth
+        .split_once(":")
+        .map(|(u, p)| (u.to_string(), p.to_string()))
 }
 
 pub fn login(uri: &OriginalUri) -> HttpResult {

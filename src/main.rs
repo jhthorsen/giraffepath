@@ -1,19 +1,14 @@
+mod app_state;
 mod handlers;
 mod helpers;
 mod models;
 mod oidc;
 mod request_context;
 
+pub use app_state::AppState;
 use helpers::env_or;
 use std::path::PathBuf;
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
-
-#[derive(Clone)]
-pub struct AppState {
-    pub oauth_client: oidc::BasicClient,
-    pub ssh_connection_pool: models::ssh::SshConnectionPool,
-    pub userinfo_url: String,
-}
 
 async fn listen(app: axum::Router) -> Result<(), std::io::Error> {
     let host = env_or("HOST", "127.0.0.1");
@@ -66,6 +61,7 @@ async fn main() {
         ssh_connection_pool: models::ssh::SshConnectionPool::new(data_dir.join("users")),
         oauth_client,
         userinfo_url,
+        data_dir,
     };
 
     let routes = handlers::routes(state)

@@ -7,6 +7,22 @@ use std::path::{Path, PathBuf};
 
 type Result<T> = std::result::Result<T, Error>;
 
+pub(super) fn make_dir(sftp: &Sftp, home: &Path, rel_path: &Path, mode: i32) -> Result<()> {
+    let path = safe_path(home, rel_path)?;
+    match sftp.stat(&path) {
+        Ok(stat) if stat.is_dir() => return Ok(()),
+        Ok(_) => return Err(ioerr!(path, "Not a directory")),
+        Err(_) => {}
+    }
+
+    for p in path.ancestors().skip(1).collect::<Vec<_>>().iter().rev() {
+        let _ = sftp.mkdir(p, mode);
+    }
+
+    sftp.mkdir(&path, mode).map_err(|err| ioerr!(path, err))?;
+    Ok(())
+}
+
 fn move_file(sftp: &Sftp, from: &Path, to: &Path) -> Result<()> {
     let flags = RenameFlags::ATOMIC | RenameFlags::NATIVE;
     if sftp.rename(from, to, Some(flags)).is_ok() {
@@ -48,22 +64,6 @@ fn move_file(sftp: &Sftp, from: &Path, to: &Path) -> Result<()> {
     }
 
     res
-}
-
-pub(super) fn make_dir(sftp: &Sftp, home: &Path, rel_path: &Path, mode: i32) -> Result<()> {
-    let path = safe_path(home, rel_path)?;
-    match sftp.stat(&path) {
-        Ok(stat) if stat.is_dir() => return Ok(()),
-        Ok(_) => return Err(ioerr!(path, "Not a directory")),
-        Err(_) => {}
-    }
-
-    for p in path.ancestors().skip(1).collect::<Vec<_>>().iter().rev() {
-        let _ = sftp.mkdir(p, mode);
-    }
-
-    sftp.mkdir(&path, mode).map_err(|err| ioerr!(path, err))?;
-    Ok(())
 }
 
 pub(super) fn move_to(sftp: &Sftp, home: &Path, from: &Path, to: &Path) -> Result<FileEntry> {
@@ -140,7 +140,7 @@ pub(super) fn read_dir(sftp: &Sftp, home: &Path, rel_path: &Path) -> Result<Vec<
     Ok(files)
 }
 
-pub(super) fn read_plain(
+pub(super) fn read_small_file(
     sftp: &Sftp,
     home: &Path,
     rel_path: &Path,
@@ -172,24 +172,6 @@ pub(super) fn read_plain(
     Ok((file, content))
 }
 
-fn safe_path(home: &Path, rel_path: &Path) -> Result<PathBuf> {
-    let abs_path = rel_path.iter().fold(home.to_path_buf(), |acc, part| {
-        if part == "/" {
-            acc
-        } else if part == ".." {
-            acc.parent().unwrap_or(&acc).to_path_buf()
-        } else {
-            acc.join(part)
-        }
-    });
-
-    if abs_path.starts_with(home) {
-        Ok(abs_path)
-    } else {
-        Err(ioerr!(rel_path, "Path must be in $HOME"))
-    }
-}
-
 pub(super) fn restore_from_trash(
     sftp: &Sftp,
     home: &Path,
@@ -218,6 +200,24 @@ pub(super) fn restore_from_trash(
             .stat(&info.orig_path)
             .map_err(|err| ioerr!(info.orig_path, err))?,
     )
+}
+
+fn safe_path(home: &Path, rel_path: &Path) -> Result<PathBuf> {
+    let abs_path = rel_path.iter().fold(home.to_path_buf(), |acc, part| {
+        if part == "/" {
+            acc
+        } else if part == ".." {
+            acc.parent().unwrap_or(&acc).to_path_buf()
+        } else {
+            acc.join(part)
+        }
+    });
+
+    if abs_path.starts_with(home) {
+        Ok(abs_path)
+    } else {
+        Err(ioerr!(rel_path, "Path must be in $HOME"))
+    }
 }
 
 pub(super) fn send_to_trash(
@@ -272,6 +272,14 @@ pub(super) fn stat(sftp: &Sftp, home: &Path, rel_path: &Path) -> Result<FileEntr
     FileEntry::from_path_and_stat(home, &path, &sftp.stat(&path)?)
 }
 
+fn trash_directories(sftp: &Sftp, home: &Path) -> Result<(PathBuf, PathBuf)> {
+    let files_dir = home.join(".local/share/Trash/files");
+    let info_dir = home.join(".local/share/Trash/info");
+    make_dir(sftp, home, Path::new(".local/share/Trash/files"), 0o700)?;
+    make_dir(sftp, home, Path::new(".local/share/Trash/info"), 0o700)?;
+    Ok((files_dir, info_dir))
+}
+
 pub(super) fn write_file(sftp: &Sftp, home: &Path, rel_path: &Path, content: &[u8]) -> Result<()> {
     let path = safe_path(home, rel_path)?;
     let tmp = path.with_file_name(format!(
@@ -303,14 +311,6 @@ pub(super) fn write_file(sftp: &Sftp, home: &Path, rel_path: &Path, content: &[u
     }
 
     res
-}
-
-fn trash_directories(sftp: &Sftp, home: &Path) -> Result<(PathBuf, PathBuf)> {
-    let files_dir = home.join(".local/share/Trash/files");
-    let info_dir = home.join(".local/share/Trash/info");
-    make_dir(sftp, home, Path::new(".local/share/Trash/files"), 0o700)?;
-    make_dir(sftp, home, Path::new(".local/share/Trash/info"), 0o700)?;
-    Ok((files_dir, info_dir))
 }
 
 #[cfg(test)]

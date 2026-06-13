@@ -1,4 +1,4 @@
-use super::{FileEntry, TrashInfo};
+use super::{Error, FileEntry, TrashInfo, sftp};
 use crate::helpers::env_or;
 use std::net::TcpStream;
 use std::path::PathBuf;
@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::{collections::HashMap, path::Path};
 use tokio::sync::{Mutex, mpsc, oneshot};
 
-type Result<T> = std::result::Result<T, super::Error>;
+type Result<T> = std::result::Result<T, Error>;
 
 #[derive(Debug)]
 pub(super) enum SshCommand {
@@ -30,14 +30,14 @@ pub(super) enum SshCommand {
         rel_path: PathBuf,
         respond_to: oneshot::Sender<Result<Vec<FileEntry>>>,
     },
-    ReadPlain {
+    ReadSmallFile {
         rel_path: PathBuf,
         max_size: u64,
         respond_to: oneshot::Sender<Result<(FileEntry, Vec<u8>)>>,
     },
     RestoreFromTrash {
         id: String,
-        respond_to: oneshot::Sender<std::result::Result<FileEntry, super::error::Error>>,
+        respond_to: oneshot::Sender<Result<FileEntry>>,
     },
     SendToTrash {
         rel_path: PathBuf,
@@ -61,6 +61,13 @@ pub struct SshConnectionPool {
 }
 
 impl SshConnectionPool {
+    pub fn new<P: AsRef<std::path::Path>>(keys_dir: P) -> Self {
+        Self {
+            keys_dir: keys_dir.as_ref().to_owned(),
+            connections: Arc::new(Mutex::new(HashMap::new())),
+        }
+    }
+
     pub async fn open(&self, connection_id: &str) -> Result<SshCommander> {
         // TODO Right now the connection_id is just the username, but the ID could be used
         // to locate a config or a connection_id.pub file with the username@hostname inside.
@@ -83,13 +90,6 @@ impl SshConnectionPool {
         pool.insert(connection_id.to_string(), commander.clone());
         Ok(commander)
     }
-
-    pub fn new<P: AsRef<std::path::Path>>(keys_dir: P) -> Self {
-        Self {
-            keys_dir: keys_dir.as_ref().to_owned(),
-            connections: Arc::new(Mutex::new(HashMap::new())),
-        }
-    }
 }
 
 async fn spawn(mut rx: mpsc::Receiver<SshCommand>, ssh: ssh2::Session) -> Result<()> {
@@ -100,15 +100,15 @@ async fn spawn(mut rx: mpsc::Receiver<SshCommand>, ssh: ssh2::Session) -> Result
         while let Some(command) = rx.recv().await {
             #[rustfmt::skip]
             match command {
-                SshCommand::MakeDir { rel_path, mode, respond_to } => respond_to.send(super::sftp::make_dir(&sftp, &home, &rel_path, mode)).ok(),
-                SshCommand::MoveTo { rel_path, to, respond_to } => respond_to.send(super::sftp::move_to(&sftp, &home, &rel_path, &to)).ok(),
-                SshCommand::ReadChunk { rel_path, start, end, respond_to } => respond_to.send(super::sftp::read_chunk(&sftp, &home, &rel_path, start, end)).ok(),
-                SshCommand::ReadDir { rel_path, respond_to } => respond_to.send(super::sftp::read_dir(&sftp, &home, &rel_path)).ok(),
-                SshCommand::ReadPlain { rel_path, max_size, respond_to } => respond_to.send(super::sftp::read_plain(&sftp, &home, &rel_path, max_size)).ok(),
-                SshCommand::RestoreFromTrash { id, respond_to } => respond_to.send(super::sftp::restore_from_trash(&sftp, &home, &id)).ok(),
-                SshCommand::SendToTrash { rel_path, respond_to } => respond_to.send(super::sftp::send_to_trash(&sftp, &home, &rel_path)).ok(),
-                SshCommand::Stat { rel_path, respond_to } => respond_to.send(super::sftp::stat(&sftp, &home, &rel_path)).ok(),
-                SshCommand::WriteFile { rel_path, content, respond_to } => respond_to.send(super::sftp::write_file(&sftp, &home, &rel_path, &content)).ok(),
+                SshCommand::MakeDir { rel_path, mode, respond_to } => respond_to.send(sftp::make_dir(&sftp, &home, &rel_path, mode)).ok(),
+                SshCommand::MoveTo { rel_path, to, respond_to } => respond_to.send(sftp::move_to(&sftp, &home, &rel_path, &to)).ok(),
+                SshCommand::ReadChunk { rel_path, start, end, respond_to } => respond_to.send(sftp::read_chunk(&sftp, &home, &rel_path, start, end)).ok(),
+                SshCommand::ReadDir { rel_path, respond_to } => respond_to.send(sftp::read_dir(&sftp, &home, &rel_path)).ok(),
+                SshCommand::ReadSmallFile { rel_path, max_size, respond_to } => respond_to.send(sftp::read_small_file(&sftp, &home, &rel_path, max_size)).ok(),
+                SshCommand::RestoreFromTrash { id, respond_to } => respond_to.send(sftp::restore_from_trash(&sftp, &home, &id)).ok(),
+                SshCommand::SendToTrash { rel_path, respond_to } => respond_to.send(sftp::send_to_trash(&sftp, &home, &rel_path)).ok(),
+                SshCommand::Stat { rel_path, respond_to } => respond_to.send(sftp::stat(&sftp, &home, &rel_path)).ok(),
+                SshCommand::WriteFile { rel_path, content, respond_to } => respond_to.send(sftp::write_file(&sftp, &home, &rel_path, &content)).ok(),
             };
         }
     }
@@ -142,7 +142,7 @@ impl SshCommander {
         if session.authenticated() {
             Ok(session)
         } else {
-            Err(super::Error::Ssh("Authentication failed".into()))
+            Err(Error::Ssh("Authentication failed".into()))
         }
     }
 
@@ -150,62 +150,62 @@ impl SshCommander {
     pub async fn make_dir(&self, rel_path: &Path, mode: i32) -> Result<()> {
         let (tx, rx) = oneshot::channel();
         self.tx.send(SshCommand::MakeDir { rel_path: rel_path.to_path_buf(), mode, respond_to: tx }).await?;
-        rx.await.map_err(|_| super::Error::Ssh("Failed to receive MakeDir response".into()))?
+        rx.await.map_err(|_| Error::Ssh("Failed to receive MakeDir response".into()))?
     }
 
     #[rustfmt::skip]
     pub async fn move_to(&self, rel_path: &Path, to: &Path) -> Result<FileEntry> {
         let (tx, rx) = oneshot::channel();
         self.tx.send(SshCommand::MoveTo { rel_path: rel_path.to_path_buf(), to: to.to_path_buf(), respond_to: tx }).await?;
-        rx.await.map_err(|_| super::Error::Ssh("Failed to receive MoveTo response".into()))?
+        rx.await.map_err(|_| Error::Ssh("Failed to receive MoveTo response".into()))?
     }
 
     #[rustfmt::skip]
     pub async fn read_chunk(&self, rel_path: &Path, start: u64, end: Option<u64>) -> Result<(FileEntry, Vec<u8>)> {
         let (tx, rx) = oneshot::channel();
         self.tx.send(SshCommand::ReadChunk { rel_path: rel_path.into(), start, end, respond_to: tx }).await?;
-        rx.await.map_err(|_| super::Error::Ssh("Failed to receive ReadChunk".into()))?
+        rx.await.map_err(|_| Error::Ssh("Failed to receive ReadChunk".into()))?
     }
 
     #[rustfmt::skip]
     pub async fn read_dir(&self, rel_path: &Path) -> Result<Vec<FileEntry>> {
         let (tx, rx) = oneshot::channel();
         self.tx.send(SshCommand::ReadDir { rel_path: rel_path.to_path_buf(), respond_to: tx }).await?;
-        rx.await.map_err(|_| super::Error::Ssh("Failed to receive ReadDir".into()))?
+        rx.await.map_err(|_| Error::Ssh("Failed to receive ReadDir".into()))?
     }
 
     #[rustfmt::skip]
-    pub async fn read_plain(&self, rel_path: &Path, max_size: u64) -> Result<(FileEntry, Vec<u8>)> {
+    pub async fn read_small_file(&self, rel_path: &Path, max_size: u64) -> Result<(FileEntry, Vec<u8>)> {
         let (tx, rx) = oneshot::channel();
-        self.tx.send(SshCommand::ReadPlain { rel_path: rel_path.to_path_buf(), max_size, respond_to: tx }).await?;
-        rx.await.map_err(|_| super::Error::Ssh("Failed to receive ReadPlain".into()))?
+        self.tx.send(SshCommand::ReadSmallFile { rel_path: rel_path.to_path_buf(), max_size, respond_to: tx }).await?;
+        rx.await.map_err(|_| Error::Ssh("Failed to receive ReadPlain".into()))?
     }
 
     #[rustfmt::skip]
     pub async fn restore_from_trash(&self, id: &str) -> Result<FileEntry> {
         let (tx, rx) = oneshot::channel();
         self.tx.send(SshCommand::RestoreFromTrash { id: id.to_string(), respond_to: tx }).await?;
-        rx.await.map_err(|_| super::Error::Ssh("Failed to receive RestoreFromTrash".into()))?
+        rx.await.map_err(|_| Error::Ssh("Failed to receive RestoreFromTrash".into()))?
     }
 
     #[rustfmt::skip]
     pub async fn send_to_trash(&self, rel_path: &Path) -> Result<TrashInfo> {
         let (tx, rx) = oneshot::channel();
         self.tx.send(SshCommand::SendToTrash { rel_path: rel_path.to_path_buf(), respond_to: tx }).await?;
-        rx.await.map_err(|_| super::Error::Ssh("Failed to receive SendToTrash".into()))?
+        rx.await.map_err(|_| Error::Ssh("Failed to receive SendToTrash".into()))?
     }
 
     #[rustfmt::skip]
     pub async fn stat(&self, rel_path: &Path) -> Result<FileEntry> {
         let (tx, rx) = oneshot::channel();
         self.tx.send(SshCommand::Stat { rel_path: rel_path.to_path_buf(), respond_to: tx }).await?;
-        rx.await.map_err(|_| super::Error::Ssh("Failed to receive Stat".into()))?
+        rx.await.map_err(|_| Error::Ssh("Failed to receive Stat".into()))?
     }
 
     #[rustfmt::skip]
     pub async fn write_file(&self, rel_path: &Path, content: Vec<u8>) -> Result<()> {
         let (tx, rx) = oneshot::channel();
         self.tx.send(SshCommand::WriteFile { rel_path: rel_path.to_path_buf(), content, respond_to: tx }).await?;
-        rx.await.map_err(|_| super::Error::Ssh("Failed to receive WriteFile".into()))?
+        rx.await.map_err(|_| Error::Ssh("Failed to receive WriteFile".into()))?
     }
 }

@@ -101,12 +101,12 @@ async fn spawn(mut rx: mpsc::Receiver<SshCommand>, ssh: ssh2::Session) -> Result
             #[rustfmt::skip]
             match command {
                 SshCommand::MakeDir { rel_path, mode, respond_to } => respond_to.send(sftp::make_dir(&sftp, &home, &rel_path, mode)).ok(),
-                SshCommand::MoveTo { rel_path, to, respond_to } => respond_to.send(sftp::move_to(&sftp, &home, &rel_path, &to)).ok(),
+                SshCommand::MoveTo { rel_path, to, respond_to } => respond_to.send(sftp::move_to(&sftp, &ssh, &home, &rel_path, &to)).ok(),
                 SshCommand::ReadChunk { rel_path, start, end, respond_to } => respond_to.send(sftp::read_chunk(&sftp, &home, &rel_path, start, end)).ok(),
                 SshCommand::ReadDir { rel_path, respond_to } => respond_to.send(sftp::read_dir(&sftp, &home, &rel_path)).ok(),
                 SshCommand::ReadSmallFile { rel_path, max_size, respond_to } => respond_to.send(sftp::read_small_file(&sftp, &home, &rel_path, max_size)).ok(),
-                SshCommand::RestoreFromTrash { id, respond_to } => respond_to.send(sftp::restore_from_trash(&sftp, &home, &id)).ok(),
-                SshCommand::SendToTrash { rel_path, respond_to } => respond_to.send(sftp::send_to_trash(&sftp, &home, &rel_path)).ok(),
+                SshCommand::RestoreFromTrash { id, respond_to } => respond_to.send(sftp::restore_from_trash(&sftp, &ssh, &home, &id)).ok(),
+                SshCommand::SendToTrash { rel_path, respond_to } => respond_to.send(sftp::send_to_trash(&sftp, &ssh, &home, &rel_path)).ok(),
                 SshCommand::Stat { rel_path, respond_to } => respond_to.send(sftp::stat(&sftp, &home, &rel_path)).ok(),
                 SshCommand::WriteFile { rel_path, content, respond_to } => respond_to.send(sftp::write_file(&sftp, &home, &rel_path, &content)).ok(),
             };

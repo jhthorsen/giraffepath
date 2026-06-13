@@ -1,7 +1,7 @@
 use super::{Error, FileEntry, TrashInfo};
 use crate::ioerr;
 use askama::Template;
-use ssh2::{RenameFlags, Sftp};
+use ssh2::{RenameFlags, Session, Sftp};
 use std::io::{Read, Seek, Write};
 use std::path::{Path, PathBuf};
 
@@ -23,38 +23,35 @@ pub(super) fn make_dir(sftp: &Sftp, home: &Path, rel_path: &Path, mode: i32) -> 
     Ok(())
 }
 
-fn move_file(sftp: &Sftp, from: &Path, to: &Path) -> Result<()> {
-    let flags = RenameFlags::ATOMIC | RenameFlags::NATIVE;
-    if sftp.rename(from, to, Some(flags)).is_ok() {
+fn move_file(sftp: &Sftp, ssh: &Session, from: &Path, to: &Path) -> Result<()> {
+    if sftp.rename(from, to, Some(RenameFlags::ATOMIC)).is_ok() {
         return Ok(());
     }
 
     let tmp = to.with_file_name(format!(
         ".{}.giraffepath",
-        to.file_name().unwrap_or_default().to_string_lossy()
+        to.file_name()
+            .unwrap_or(std::ffi::OsStr::new("noname"))
+            .to_string_lossy()
     ));
 
     let res = (|| {
-        let mut src = sftp.open(from).map_err(|err| ioerr!(from, err))?;
-        let mut dst = sftp
-            .open_mode(
-                &tmp,
-                ssh2::OpenFlags::EXCLUSIVE | ssh2::OpenFlags::WRITE,
-                0o600,
-                ssh2::OpenType::File,
-            )
-            .map_err(|err| ioerr!(tmp, err))?;
-        let mut buf = [0u8; 32 * 1024];
-        loop {
-            let n = src.read(&mut buf)?;
-            if n == 0 {
-                break;
-            }
-            dst.write_all(&buf[..n])?;
+        let mut chan = ssh.channel_session()?;
+
+        // --update=none-fail might not be available on all systems,
+        // but it prevents clobbering an existing file if the move fails,
+        // so keeping it for now.
+        #[rustfmt::skip]
+        chan.exec(&format!("cp --update=none-fail -P -- '{}' '{}'", shell_escape(from), shell_escape(&tmp)))?;
+        chan.read_to_end(&mut Vec::new())?; // Wait for command to finish
+        chan.wait_close()?;
+
+        if chan.exit_status()? == 0 {
+            sftp.rename(&tmp, to, Some(RenameFlags::ATOMIC))
+                .map_err(|err| ioerr!(tmp, err))
+        } else {
+            Err(ioerr!(from, "Unable to move file"))
         }
-        sftp.rename(&tmp, to, Some(RenameFlags::ATOMIC | RenameFlags::NATIVE))
-            .map_err(|err| ioerr!(tmp, err))?;
-        Ok(())
     })();
 
     if res.is_err() {
@@ -66,7 +63,13 @@ fn move_file(sftp: &Sftp, from: &Path, to: &Path) -> Result<()> {
     res
 }
 
-pub(super) fn move_to(sftp: &Sftp, home: &Path, from: &Path, to: &Path) -> Result<FileEntry> {
+pub(super) fn move_to(
+    sftp: &Sftp,
+    ssh: &Session,
+    home: &Path,
+    from: &Path,
+    to: &Path,
+) -> Result<FileEntry> {
     let from_path = safe_path(home, from)?;
     let to_path = safe_path(home, &from.join(to))?;
 
@@ -80,7 +83,7 @@ pub(super) fn move_to(sftp: &Sftp, home: &Path, from: &Path, to: &Path) -> Resul
     };
 
     if from_path != to_path {
-        move_file(sftp, &from_path, &to_path)?;
+        move_file(sftp, ssh, &from_path, &to_path)?;
     }
 
     FileEntry::from_path_and_stat(
@@ -174,6 +177,7 @@ pub(super) fn read_small_file(
 
 pub(super) fn restore_from_trash(
     sftp: &Sftp,
+    ssh: &Session,
     home: &Path,
     id: &str,
 ) -> std::result::Result<FileEntry, Error> {
@@ -190,7 +194,7 @@ pub(super) fn restore_from_trash(
         return Err(ioerr!(info.orig_path, "Restore path is outside of home"));
     }
 
-    move_file(sftp, &files_dir.join(id), &info.orig_path)?;
+    move_file(sftp, ssh, &files_dir.join(id), &info.orig_path)?;
     sftp.unlink(&info_file)
         .map_err(|err| ioerr!(info_file, err))?;
     FileEntry::from_path_and_stat(
@@ -222,6 +226,7 @@ fn safe_path(home: &Path, rel_path: &Path) -> Result<PathBuf> {
 
 pub(super) fn send_to_trash(
     sftp: &Sftp,
+    ssh: &Session,
     home: &Path,
     rel_path: &Path,
 ) -> std::result::Result<TrashInfo, Error> {
@@ -259,12 +264,16 @@ pub(super) fn send_to_trash(
         return Err(err.into());
     }
 
-    if let Err(err) = move_file(sftp, &from, &files_dir.join(&info.id)) {
+    if let Err(err) = move_file(sftp, ssh, &from, &files_dir.join(&info.id)) {
         sftp.unlink(&info_dir.join(&info.id)).ok();
         return Err(err);
     }
 
     Ok(info)
+}
+
+fn shell_escape(path: &Path) -> String {
+    format!("'{}'", path.to_string_lossy().replace('\'', "'\\''"))
 }
 
 pub(super) fn stat(sftp: &Sftp, home: &Path, rel_path: &Path) -> Result<FileEntry> {

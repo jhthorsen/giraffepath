@@ -5,6 +5,7 @@ mod oidc;
 mod request_context;
 
 use helpers::env_or;
+use std::path::PathBuf;
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
 #[derive(Clone)]
@@ -43,10 +44,9 @@ async fn main() {
     dotenv::dotenv().ok();
     setup_tracing();
 
-    let session_store = models::tower_sessions_file_store::FileSessionStorage::new(env_or(
-        "GIRAFFEPATH_SESSION_FOLDER",
-        "sessions",
-    ));
+    let data_dir = PathBuf::from(env_or("GIRAFFEPATH_DATA_DIR", "local/giraffepath"));
+    let session_store =
+        models::tower_sessions_file_store::FileSessionStorage::new(data_dir.join("sessions"));
 
     session_store.make_directory().await;
     session_store.continuously_cleanup(tokio::time::Duration::from_secs(60));
@@ -63,10 +63,7 @@ async fn main() {
         .unwrap_or_else(|err| panic!("Failed to create OAuth client: {err}"));
 
     let state = AppState {
-        ssh_connection_pool: models::ssh::SshConnectionPool::new(env_or(
-            "GIRAFFEPATH_SSH_KEYS_DIR",
-            "keys",
-        )),
+        ssh_connection_pool: models::ssh::SshConnectionPool::new(data_dir.join("users")),
         oauth_client,
         userinfo_url,
     };

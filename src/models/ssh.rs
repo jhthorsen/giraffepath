@@ -56,14 +56,14 @@ pub(super) enum SshCommand {
 
 #[derive(Clone)]
 pub struct SshConnectionPool {
-    keys_dir: std::path::PathBuf,
     connections: Arc<Mutex<HashMap<String, SshCommander>>>,
+    users_dir: std::path::PathBuf,
 }
 
 impl SshConnectionPool {
-    pub fn new<P: AsRef<std::path::Path>>(keys_dir: P) -> Self {
+    pub fn new<P: AsRef<std::path::Path>>(users_dir: P) -> Self {
         Self {
-            keys_dir: keys_dir.as_ref().to_owned(),
+            users_dir: users_dir.as_ref().to_owned(),
             connections: Arc::new(Mutex::new(HashMap::new())),
         }
     }
@@ -81,7 +81,7 @@ impl SshConnectionPool {
         let (tx, rx) = mpsc::channel(16); // TODO Is 16 enough for the channel buffer?
         let commander = SshCommander {
             connection_id: connection_id.to_string(),
-            keys_dir: self.keys_dir.clone(),
+            users_dir: self.users_dir.clone(),
             tx,
         };
 
@@ -117,25 +117,29 @@ async fn spawn(mut rx: mpsc::Receiver<SshCommand>, ssh: ssh2::Session) -> Result
 #[derive(Clone)]
 pub struct SshCommander {
     connection_id: String,
-    keys_dir: std::path::PathBuf,
+    users_dir: std::path::PathBuf,
     tx: mpsc::Sender<SshCommand>,
 }
 
 impl SshCommander {
     async fn connect(&self) -> Result<ssh2::Session> {
         let addr = env_or("GIRAFFEPATH_DEFAULT_SSH_HOST", "localhost:22");
-        let tcp = TcpStream::connect(addr)?;
-        let mut session = ssh2::Session::new()?;
-        session.set_tcp_stream(tcp);
-        session.set_compress(true);
 
         // TODO Would be nice if password protected keys could be supported
-        let private_key = self.keys_dir.join(format!("{}.pem", self.connection_id));
+        let private_key = self
+            .users_dir
+            .join(format!("{}/{}.pem", self.connection_id, addr));
+
         tracing::info!(
             connection_id = self.connection_id,
             private_key = private_key.to_str(),
             "Connecting to SSH"
         );
+
+        let tcp = TcpStream::connect(addr)?;
+        let mut session = ssh2::Session::new()?;
+        session.set_tcp_stream(tcp);
+        session.set_compress(true);
 
         session.handshake()?;
         session.userauth_pubkey_file(&self.connection_id, None, &private_key, None)?;

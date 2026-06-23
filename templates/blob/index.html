@@ -11,11 +11,12 @@
 
   {% set mime = file.guess_mime() %}
   {% if mime.type_() == "image" %}
-    <div class="media-wrapper for-image">
+    <label class="media-wrapper">
+      <input type="checkbox" class="offscreen" title="Click to view full size">
       <img src="/{{ username }}/raw/{{ file.rel_path }}" alt="Picture of {{ file.name }}">
-    </div>
+    </label>
   {% else if mime.type_() == "audio" %}
-    <div class="media-wrapper for-audio">
+    <div class="media-wrapper">
       <canvas></canvas>
       <audio controls preload="none"
         data-init="$audioVizId = 0"
@@ -27,7 +28,7 @@
       </audio>
     </div>
   {% else if mime.type_() == "video" %}
-    <div class="media-wrapper for-video">
+    <div class="media-wrapper">
       <video controls preload="metadata">
         <source src="/{{ username }}/raw/{{ file.rel_path }}" type="{{ mime }}">
         Your browser does not support the video tag.
@@ -50,7 +51,7 @@ window.Giraffepath.scrollBlobPage = () => {
   const self = Giraffepath.scrollBlobPage;
   self.ticking = self.ticking || window.requestAnimationFrame(() => {
     const y = window.scrollY
-    if (y === 0 || Math.abs((self.lastScrollY || 0) - y) > 180) {
+    if (y <= 40 || Math.abs((self.lastScrollY || 0) - y) > 300) {
       document.querySelector('nav').classList.remove('hide')
       self.lastScrollY = y
     } else if (y > (self.lastScrollY || 0) && y > 40) {
@@ -138,28 +139,59 @@ body:has(main.blob-page) {
 }
 
 main.blob-page {
-  height: 100vh;
-  height: -webkit-fill-available;
-  height: 100dvh;
   padding-block: var(--nav-height) 0;
 
-  &:has(.media-wrapper) {
+  &:has(.media-wrapper, embed) {
+    height: 100vh;
+    height: -webkit-fill-available;
+    height: 100dvh;
     display: flex;
   }
 
   .media-wrapper {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    flex: 1;
     max-width: 100%;
     max-height: 100%;
-    overflow: hidden;
+    overflow: auto;
+    position: relative;
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
   }
 
-  img, audio, video {
+  label.media-wrapper {
+    cursor: zoom-in;
+
+    &:has(input:checked) {
+      cursor: zoom-out;
+    }
+  }
+
+  canvas {
+    height: 40%;
+    width: 100%;
+    position: absolute;
+    bottom: 0;
+    left: 0;
+    z-index: -1;
+  }
+
+  img {
     max-width: calc(100% - 3rem);
+    max-height: calc(100% - 1rem);
     display: block;
+  }
+
+  input:checked + img {
+    max-width: none;
+    max-height: none;
+    width: auto;
+    height: auto;
+  }
+
+  audio {
+    width: min(50rem, 100%);
   }
 
   embed,
@@ -172,19 +204,6 @@ main.blob-page {
     padding-bottom: var(--pico-spacing);
     margin: 0;
     min-height: 100%;
-  }
-
-  .media-wrapper.for-audio {
-    position: relative;
-
-    canvas {
-      height: 40%;
-      width: 100%;
-      position: absolute;
-      bottom: 0;
-      left: 0;
-      z-index: -1;
-    }
   }
 }
 </style>

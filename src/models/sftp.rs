@@ -157,13 +157,13 @@ pub(super) fn read_small_file(
         .map(|n| n.to_string_lossy().to_string())
         .ok_or_else(|| ioerr!(path, "Unable to get file name"))?;
 
-    let is_plain = mime_guess::from_path(&name)
+    let is_media = mime_guess::from_path(&name)
         .first()
-        .map(|m| m.type_() == mime_guess::mime::TEXT)
-        .unwrap_or_default();
+        .map(|m| matches!(m.type_().as_str(), "image" | "video" | "audio"))
+        .unwrap_or(false);
 
     let file = FileEntry::from_path_and_stat(home, &path, &stat)?;
-    if file.size == 0 || !is_plain || file.size > max_size {
+    if file.size == 0 || is_media || file.size > max_size {
         return Ok((file, vec![]));
     }
 
@@ -171,6 +171,11 @@ pub(super) fn read_small_file(
     sftp.open(&path)
         .map_err(|err| ioerr!(path, err))?
         .read_to_end(&mut content)?;
+
+    // Treat files containing NUL bytes as binary (same heuristic as git).
+    if content.contains(&0u8) {
+        return Ok((file, vec![]));
+    }
 
     Ok((file, content))
 }

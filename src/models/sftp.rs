@@ -1,3 +1,4 @@
+use super::acl::Acl;
 use super::{Error, FileEntry, TrashInfo};
 use crate::ioerr;
 use askama::Template;
@@ -8,7 +9,7 @@ use std::path::{Path, PathBuf};
 type Result<T> = std::result::Result<T, Error>;
 
 pub(super) fn make_dir(sftp: &Sftp, home: &Path, rel_path: &Path, mode: i32) -> Result<()> {
-    let path = safe_path(home, rel_path)?;
+    let path = home.join(rel_path);
     match sftp.stat(&path) {
         Ok(stat) if stat.is_dir() => return Ok(()),
         Ok(_) => return Err(ioerr!(path, "Not a directory")),
@@ -70,8 +71,8 @@ pub(super) fn move_to(
     from: &Path,
     to: &Path,
 ) -> Result<FileEntry> {
-    let from_path = safe_path(home, from)?;
-    let to_path = safe_path(home, &from.join(to))?;
+    let from_path = home.join(from);
+    let to_path = home.join(from.join(to));
 
     let to_path = match sftp.stat(&to_path).map(|s| s.is_dir()) {
         Ok(false) | Err(_) => to_path,
@@ -93,6 +94,16 @@ pub(super) fn move_to(
     )
 }
 
+pub(super) fn read_acl(sftp: &Sftp, home: &Path) -> Result<Acl> {
+    Ok(sftp
+        .open(home.join(".config/giraffepath/acl"))
+        .map(|mut fh| {
+            let mut content = vec![];
+            fh.read_to_end(&mut content).ok();
+            Acl::parse_rules(&content)
+        })?)
+}
+
 pub(super) fn read_chunk(
     sftp: &Sftp,
     home: &Path,
@@ -100,7 +111,7 @@ pub(super) fn read_chunk(
     start: u64,
     end: Option<u64>,
 ) -> Result<(FileEntry, Vec<u8>)> {
-    let path = safe_path(home, rel_path)?;
+    let path = home.join(rel_path);
     let stat = sftp.stat(&path).map_err(|err| ioerr!(path, err))?;
     let file = FileEntry::from_path_and_stat(home, &path, &stat)?;
     let mut fh = sftp.open(&path).map_err(|err| ioerr!(path, err))?;
@@ -133,7 +144,7 @@ pub(super) fn read_chunk(
 
 pub(super) fn read_dir(sftp: &Sftp, home: &Path, rel_path: &Path) -> Result<Vec<FileEntry>> {
     let dh = sftp
-        .readdir(&safe_path(home, rel_path)?)
+        .readdir(home.join(rel_path))
         .map_err(|err| ioerr!(rel_path, err))?;
     let files = dh
         .iter()
@@ -149,7 +160,7 @@ pub(super) fn read_small_file(
     rel_path: &Path,
     max_size: u64,
 ) -> Result<(FileEntry, Vec<u8>)> {
-    let path = safe_path(home, rel_path)?;
+    let path = home.join(rel_path);
     let stat = sftp.stat(&path).map_err(|err| ioerr!(path, err))?;
 
     let name = path
@@ -211,31 +222,13 @@ pub(super) fn restore_from_trash(
     )
 }
 
-fn safe_path(home: &Path, rel_path: &Path) -> Result<PathBuf> {
-    let abs_path = rel_path.iter().fold(home.to_path_buf(), |acc, part| {
-        if part == "/" {
-            acc
-        } else if part == ".." {
-            acc.parent().unwrap_or(&acc).to_path_buf()
-        } else {
-            acc.join(part)
-        }
-    });
-
-    if abs_path.starts_with(home) {
-        Ok(abs_path)
-    } else {
-        Err(ioerr!(rel_path, "Path must be in $HOME"))
-    }
-}
-
 pub(super) fn send_to_trash(
     sftp: &Sftp,
     ssh: &Session,
     home: &Path,
     rel_path: &Path,
 ) -> std::result::Result<TrashInfo, Error> {
-    let from = safe_path(home, rel_path)?;
+    let from = home.join(rel_path);
     let mut info = TrashInfo::from_orig_path(&from)?;
 
     let (files_dir, info_dir) = trash_directories(sftp, home)?;
@@ -282,7 +275,7 @@ fn shell_escape(path: &Path) -> String {
 }
 
 pub(super) fn stat(sftp: &Sftp, home: &Path, rel_path: &Path) -> Result<FileEntry> {
-    let path = safe_path(home, rel_path)?;
+    let path = home.join(rel_path);
     FileEntry::from_path_and_stat(home, &path, &sftp.stat(&path)?)
 }
 
@@ -295,7 +288,7 @@ fn trash_directories(sftp: &Sftp, home: &Path) -> Result<(PathBuf, PathBuf)> {
 }
 
 pub(super) fn write_file(sftp: &Sftp, home: &Path, rel_path: &Path, content: &[u8]) -> Result<()> {
-    let path = safe_path(home, rel_path)?;
+    let path = home.join(rel_path);
     let tmp = path.with_file_name(format!(
         ".{}.giraffepath",
         path.file_name().unwrap_or_default().to_string_lossy()
@@ -325,34 +318,4 @@ pub(super) fn write_file(sftp: &Sftp, home: &Path, rel_path: &Path, content: &[u
     }
 
     res
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::assert_err;
-
-    #[test]
-    #[rustfmt::skip]
-    fn test_sftp_safe_path() {
-        let home = PathBuf::from("/home/superwoman");
-        let expected = home.join("documents/file.txt");
-        assert_eq!(safe_path(&home, &Path::new("documents/")).unwrap(), home.join("documents/"));
-        assert_eq!(safe_path(&home, &Path::new("documents/file.txt")).unwrap(), expected);
-        assert_eq!(safe_path(&home, &Path::new("documents////file.txt")).unwrap(), expected);
-        assert_eq!(safe_path(&home, &Path::new("/documents/file.txt")).unwrap(), expected);
-        assert_eq!(safe_path(&home, &Path::new("///etc/passwd")).unwrap(), home.join("etc/passwd"));
-
-        assert_eq!(safe_path(&home, &Path::new("")).unwrap(), home);
-        assert_eq!(safe_path(&home, &Path::new(".")).unwrap(), home);
-        assert_eq!(safe_path(&home, &Path::new("/")).unwrap(), home);
-        assert_eq!(safe_path(&home, &Path::new("/.")).unwrap(), home);
-        assert_eq!(safe_path(&home, &Path::new("/chi/ld/../..")).unwrap(), home);
-
-        assert_err!(safe_path(&home, &Path::new("..")), "Path must be in $HOME | ..");
-        assert_err!(safe_path(&home, &Path::new("../../etc/passwd")), "Path must be in $HOME | ../../etc/passwd");
-        assert_err!(safe_path(&home, &Path::new("/chi/ld/../../..")), "Path must be in $HOME | /chi/ld/../../..");
-        assert_err!(safe_path(&home, &Path::new("../etc")), "Path must be in $HOME | ../etc");
-        assert_err!(safe_path(&home, &Path::new("/../../")), "Path must be in $HOME | /../../");
-    }
 }

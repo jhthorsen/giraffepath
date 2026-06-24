@@ -1,8 +1,9 @@
+use super::acl::{Access, Acl};
 use super::{Error, FileEntry, TrashInfo, sftp};
 use crate::helpers::env_or;
 use std::net::TcpStream;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
 use std::{collections::HashMap, path::Path};
 use tokio::sync::{Mutex, mpsc, oneshot};
 
@@ -25,6 +26,9 @@ pub(super) enum SshCommand {
         start: u64,
         end: Option<u64>,
         respond_to: oneshot::Sender<Result<(FileEntry, Vec<u8>)>>,
+    },
+    ReadAcl {
+        respond_to: oneshot::Sender<Result<Acl>>,
     },
     ReadDir {
         rel_path: PathBuf,
@@ -105,13 +109,23 @@ impl SshConnectionPool {
         }
 
         let (tx, rx) = mpsc::channel(16); // TODO Is 16 enough for the channel buffer?
+        let ssh = self.connect(connection_id).await?;
+        tokio::spawn(spawn(rx, ssh));
+
+        let acl = {
+            let (otx, orx) = oneshot::channel();
+            tx.send(SshCommand::ReadAcl { respond_to: otx }).await?;
+            match orx.await {
+                Ok(Ok(acl)) => acl,
+                _ => Acl::default(),
+            }
+        };
+
         let commander = SshCommander {
-            connection_id: connection_id.to_string(),
+            acl: Arc::new(RwLock::new(acl)),
             tx,
         };
 
-        let ssh = self.connect(connection_id).await?;
-        tokio::spawn(spawn(rx, ssh));
         pool.insert(connection_id.to_string(), commander.clone());
         Ok(commander)
     }
@@ -127,6 +141,7 @@ async fn spawn(mut rx: mpsc::Receiver<SshCommand>, ssh: ssh2::Session) -> Result
             SshCommand::MakeDir { rel_path, mode, respond_to } => respond_to.send(sftp::make_dir(&sftp, &home, &rel_path, mode)).ok(),
             SshCommand::MoveTo { rel_path, to, respond_to } => respond_to.send(sftp::move_to(&sftp, &ssh, &home, &rel_path, &to)).ok(),
             SshCommand::ReadChunk { rel_path, start, end, respond_to } => respond_to.send(sftp::read_chunk(&sftp, &home, &rel_path, start, end)).ok(),
+            SshCommand::ReadAcl { respond_to } => respond_to.send(sftp::read_acl(&sftp, &home)).ok(),
             SshCommand::ReadDir { rel_path, respond_to } => respond_to.send(sftp::read_dir(&sftp, &home, &rel_path)).ok(),
             SshCommand::ReadSmallFile { rel_path, max_size, respond_to } => respond_to.send(sftp::read_small_file(&sftp, &home, &rel_path, max_size)).ok(),
             SshCommand::RestoreFromTrash { id, respond_to } => respond_to.send(sftp::restore_from_trash(&sftp, &ssh, &home, &id)).ok(),
@@ -141,13 +156,27 @@ async fn spawn(mut rx: mpsc::Receiver<SshCommand>, ssh: ssh2::Session) -> Result
 
 #[derive(Clone)]
 pub struct SshCommander {
-    connection_id: String,
+    acl: Arc<RwLock<Acl>>,
     tx: mpsc::Sender<SshCommand>,
 }
 
 impl SshCommander {
+    fn check_access(&self, rel_path: &Path, level: Access) -> Result<()> {
+        let acl = self.acl.read().unwrap();
+        match acl.find_rule(rel_path).check(level) {
+            true => Ok(()),
+            false => Err(Error::Acl((
+                rel_path.to_string_lossy().to_string(),
+                level.to_string(),
+            ))),
+        }
+    }
+
     #[rustfmt::skip]
     pub async fn make_dir(&self, rel_path: &Path, mode: i32) -> Result<()> {
+        let rel_path = clean_path(rel_path);
+        self.check_access(&rel_path, Access::MakeDir)?;
+
         let (tx, rx) = oneshot::channel();
         self.tx.send(SshCommand::MakeDir { rel_path: rel_path.to_path_buf(), mode, respond_to: tx }).await?;
         rx.await.map_err(|_| Error::Ssh("Failed to receive MakeDir response".into()))?
@@ -155,20 +184,38 @@ impl SshCommander {
 
     #[rustfmt::skip]
     pub async fn move_to(&self, rel_path: &Path, to: &Path) -> Result<FileEntry> {
+        let rel_path = clean_path(rel_path);
+        let to = clean_path(to);
+        self.check_access(&rel_path, Access::Write)?;
+        self.check_access(&to, Access::Write)?;
+
         let (tx, rx) = oneshot::channel();
         self.tx.send(SshCommand::MoveTo { rel_path: rel_path.to_path_buf(), to: to.to_path_buf(), respond_to: tx }).await?;
         rx.await.map_err(|_| Error::Ssh("Failed to receive MoveTo response".into()))?
     }
 
     #[rustfmt::skip]
-    pub async fn read_chunk(&self, rel_path: &Path, start: u64, end: Option<u64>) -> Result<(FileEntry, Vec<u8>)> {
+    pub async fn read_acl(&self) -> Result<Acl> {
         let (tx, rx) = oneshot::channel();
-        self.tx.send(SshCommand::ReadChunk { rel_path: rel_path.into(), start, end, respond_to: tx }).await?;
+        self.tx.send(SshCommand::ReadAcl { respond_to: tx }).await?;
+        rx.await.map_err(|_| Error::Ssh("Failed to receive Acl".into()))?
+    }
+
+    #[rustfmt::skip]
+    pub async fn read_chunk(&self, rel_path: &Path, start: u64, end: Option<u64>) -> Result<(FileEntry, Vec<u8>)> {
+        let rel_path = clean_path(rel_path);
+        self.check_access(&rel_path, Access::ReadFile)?;
+
+        let (tx, rx) = oneshot::channel();
+        self.tx.send(SshCommand::ReadChunk { rel_path, start, end, respond_to: tx }).await?;
         rx.await.map_err(|_| Error::Ssh("Failed to receive ReadChunk".into()))?
     }
 
     #[rustfmt::skip]
     pub async fn read_dir(&self, rel_path: &Path) -> Result<Vec<FileEntry>> {
+        let rel_path = clean_path(rel_path);
+        self.check_access(&rel_path, Access::ReadDir)?;
+
         let (tx, rx) = oneshot::channel();
         self.tx.send(SshCommand::ReadDir { rel_path: rel_path.to_path_buf(), respond_to: tx }).await?;
         rx.await.map_err(|_| Error::Ssh("Failed to receive ReadDir".into()))?
@@ -176,6 +223,9 @@ impl SshCommander {
 
     #[rustfmt::skip]
     pub async fn read_small_file(&self, rel_path: &Path, max_size: u64) -> Result<(FileEntry, Vec<u8>)> {
+        let rel_path = clean_path(rel_path);
+        self.check_access(&rel_path, Access::ReadFile)?;
+
         let (tx, rx) = oneshot::channel();
         self.tx.send(SshCommand::ReadSmallFile { rel_path: rel_path.to_path_buf(), max_size, respond_to: tx }).await?;
         rx.await.map_err(|_| Error::Ssh("Failed to receive ReadPlain".into()))?
@@ -183,6 +233,8 @@ impl SshCommander {
 
     #[rustfmt::skip]
     pub async fn restore_from_trash(&self, id: &str) -> Result<FileEntry> {
+        self.check_access(Path::new(".local/share/Trash/files"), Access::Write)?;
+
         let (tx, rx) = oneshot::channel();
         self.tx.send(SshCommand::RestoreFromTrash { id: id.to_string(), respond_to: tx }).await?;
         rx.await.map_err(|_| Error::Ssh("Failed to receive RestoreFromTrash".into()))?
@@ -190,6 +242,9 @@ impl SshCommander {
 
     #[rustfmt::skip]
     pub async fn send_to_trash(&self, rel_path: &Path) -> Result<TrashInfo> {
+        let rel_path = clean_path(rel_path);
+        self.check_access(&rel_path, Access::Write)?;
+
         let (tx, rx) = oneshot::channel();
         self.tx.send(SshCommand::SendToTrash { rel_path: rel_path.to_path_buf(), respond_to: tx }).await?;
         rx.await.map_err(|_| Error::Ssh("Failed to receive SendToTrash".into()))?
@@ -197,6 +252,9 @@ impl SshCommander {
 
     #[rustfmt::skip]
     pub async fn stat(&self, rel_path: &Path) -> Result<FileEntry> {
+        let rel_path = clean_path(rel_path);
+        self.check_access(&rel_path, Access::ReadDir)?;
+
         let (tx, rx) = oneshot::channel();
         self.tx.send(SshCommand::Stat { rel_path: rel_path.to_path_buf(), respond_to: tx }).await?;
         rx.await.map_err(|_| Error::Ssh("Failed to receive Stat".into()))?
@@ -204,8 +262,23 @@ impl SshCommander {
 
     #[rustfmt::skip]
     pub async fn write_file(&self, rel_path: &Path, content: Vec<u8>) -> Result<()> {
+        let rel_path = clean_path(rel_path);
+        self.check_access(&rel_path, Access::WriteFile)?;
+
         let (tx, rx) = oneshot::channel();
         self.tx.send(SshCommand::WriteFile { rel_path: rel_path.to_path_buf(), content, respond_to: tx }).await?;
         rx.await.map_err(|_| Error::Ssh("Failed to receive WriteFile".into()))?
     }
+}
+
+fn clean_path(rel_path: &Path) -> PathBuf {
+    rel_path.iter().fold(PathBuf::default(), |acc, part| {
+        if part == "/" {
+            acc
+        } else if part == ".." {
+            acc.parent().unwrap_or(&acc).to_path_buf()
+        } else {
+            acc.join(part)
+        }
+    })
 }

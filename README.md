@@ -63,4 +63,4 @@ A web-based file browser and WebDAV server over SSH/SFTP, with OIDC authenticati
 - [x] Atomic file writes (temp file + rename pattern)
 - [x] Cross-filesystem move (SSH exec `cp` fallback)
 - [x] `.env` file support
-- [ ] ACL enforcement in file browser
+- [x] ACL enforcement in file browser

@@ -2,11 +2,13 @@
 pub enum Error {
     Io((String, String)),
     Ssh(String),
+    Acl((String, String)),
 }
 
 impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Error::Acl((file, err)) => write!(f, "{err} | {file}"),
             Error::Io((file, err)) => write!(f, "{err} | {file}"),
             Error::Ssh(err) => write!(f, "{err}"),
         }

@@ -100,10 +100,7 @@ impl ExpiredDeletion for FileSessionStorage {
             return Ok(());
         };
 
-        while let Ok(dir_entry) = dir_entries.next_entry().await {
-            #[rustfmt::skip]
-            let Some(dir_entry) = dir_entry else { continue; };
-
+        while let Ok(Some(dir_entry)) = dir_entries.next_entry().await {
             #[rustfmt::skip]
             let Ok(mtime) = dir_entry.metadata().await.and_then(|m| m.modified()) else { continue; };
 

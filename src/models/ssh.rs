@@ -68,6 +68,32 @@ impl SshConnectionPool {
         }
     }
 
+    async fn connect(&self, id: &str) -> Result<ssh2::Session> {
+        let addr = env_or("GIRAFFEPATH_DEFAULT_SSH_HOST", "localhost:22");
+
+        // TODO Would be nice if password protected keys could be supported
+        let private_key = self.users_dir.join(format!("{id}/{addr}.pem"));
+
+        tracing::info!(
+            connection_id = id.to_string(),
+            private_key = private_key.to_str(),
+            "Connecting to SSH"
+        );
+
+        let tcp = TcpStream::connect(addr)?;
+        let mut session = ssh2::Session::new()?;
+        session.set_tcp_stream(tcp);
+        session.set_compress(true);
+        session.handshake()?;
+        session.userauth_pubkey_file(id, None, &private_key, None)?;
+
+        if session.authenticated() {
+            Ok(session)
+        } else {
+            Err(Error::Ssh("Authentication failed".into()))
+        }
+    }
+
     pub async fn open(&self, connection_id: &str) -> Result<SshCommander> {
         // TODO Right now the connection_id is just the username, but the ID could be used
         // to locate a config or a connection_id.pub file with the username@hostname inside.
@@ -81,11 +107,10 @@ impl SshConnectionPool {
         let (tx, rx) = mpsc::channel(16); // TODO Is 16 enough for the channel buffer?
         let commander = SshCommander {
             connection_id: connection_id.to_string(),
-            users_dir: self.users_dir.clone(),
             tx,
         };
 
-        let ssh = commander.connect().await?;
+        let ssh = self.connect(connection_id).await?;
         tokio::spawn(spawn(rx, ssh));
         pool.insert(connection_id.to_string(), commander.clone());
         Ok(commander)
@@ -117,39 +142,10 @@ async fn spawn(mut rx: mpsc::Receiver<SshCommand>, ssh: ssh2::Session) -> Result
 #[derive(Clone)]
 pub struct SshCommander {
     connection_id: String,
-    users_dir: std::path::PathBuf,
     tx: mpsc::Sender<SshCommand>,
 }
 
 impl SshCommander {
-    async fn connect(&self) -> Result<ssh2::Session> {
-        let addr = env_or("GIRAFFEPATH_DEFAULT_SSH_HOST", "localhost:22");
-
-        // TODO Would be nice if password protected keys could be supported
-        let private_key = self
-            .users_dir
-            .join(format!("{}/{}.pem", self.connection_id, addr));
-
-        tracing::info!(
-            connection_id = self.connection_id,
-            private_key = private_key.to_str(),
-            "Connecting to SSH"
-        );
-
-        let tcp = TcpStream::connect(addr)?;
-        let mut session = ssh2::Session::new()?;
-        session.set_tcp_stream(tcp);
-        session.set_compress(true);
-
-        session.handshake()?;
-        session.userauth_pubkey_file(&self.connection_id, None, &private_key, None)?;
-        if session.authenticated() {
-            Ok(session)
-        } else {
-            Err(Error::Ssh("Authentication failed".into()))
-        }
-    }
-
     #[rustfmt::skip]
     pub async fn make_dir(&self, rel_path: &Path, mode: i32) -> Result<()> {
         let (tx, rx) = oneshot::channel();

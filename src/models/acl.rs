@@ -1,6 +1,5 @@
 use std::io::BufRead;
 use std::path::Path;
-use std::{convert::Infallible, str::FromStr};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Access {
@@ -52,18 +51,6 @@ impl std::fmt::Display for Access {
     }
 }
 
-impl FromStr for Access {
-    type Err = Infallible;
-
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        match s {
-            "r" => Ok(Self::Read),
-            "w" => Ok(Self::Write),
-            _ => Ok(Self::Deny),
-        }
-    }
-}
-
 #[derive(Clone, Debug)]
 pub struct Rule {
     access: Access,
@@ -99,27 +86,36 @@ impl Acl {
     }
 
     pub fn parse_rules(content: &[u8]) -> Self {
-        Self {
-            rules: content
-                .lines()
-                .filter_map(|line| {
-                    let line = line.ok()?;
-                    let line = line.trim();
+        let mut rules = vec![];
+        for line in content.lines() {
+            let Ok(line) = line else {
+                continue;
+            };
 
-                    if line.is_empty() || line.starts_with('#') {
-                        return None;
-                    }
+            let line = line.trim();
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            };
 
-                    let (access_str, pattern) = line.split_once(' ')?;
-                    let access = access_str.parse::<Access>().ok()?;
+            let Some((access_str, pattern)) = line.split_once(' ') else {
+                continue;
+            };
 
-                    Some(Rule {
-                        access,
-                        pattern: pattern.trim().to_string(),
-                    })
-                })
-                .collect(),
+            for access in match access_str {
+                "-" => vec![Access::Deny],
+                "r" => vec![Access::Read],
+                "w" => vec![Access::Write],
+                "rw" => vec![Access::Read, Access::Write],
+                _ => vec![],
+            } {
+                rules.push(Rule {
+                    access,
+                    pattern: pattern.trim().to_string(),
+                });
+            }
         }
+
+        Self { rules }
     }
 }
 
@@ -193,7 +189,7 @@ r /Documents
 r /Downloads
 r      /Music
 r /Pictures
-w /Public
+rw /Public
 r /Templates
 r /Videos
         #")

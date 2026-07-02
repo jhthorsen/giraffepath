@@ -110,7 +110,7 @@ pub(super) fn move_to(
 pub(super) fn read_acl(sftp: &Sftp, home: &Path, name: &str) -> Result<Acl> {
     let rel_path = format!(".config/giraffepath/{name}.acl");
     let rel_path = Path::new(&rel_path);
-    let abs_path = home.join(&rel_path);
+    let abs_path = home.join(rel_path);
     let fh = match sftp.open(&abs_path) {
         Ok(fh) => Ok(fh),
         Err(_) => {

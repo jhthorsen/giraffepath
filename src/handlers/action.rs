@@ -37,7 +37,12 @@ pub async fn action(
     let ssh = app.ssh_connection_pool.open(&username, "web").await?;
     let rel_path = PathBuf::from(&rel_dir);
     match form.action {
-        ActionFormAction::Copy => {}
+        ActionFormAction::Copy => {
+            for (id, name) in form.id.iter().zip(&form.name) {
+                ssh.copy_to(&rel_path.join(id), &PathBuf::from(name))
+                    .await?;
+            }
+        }
         ActionFormAction::MakeDir => {
             for (_, name) in form.id.iter().zip(&form.name) {
                 ssh.make_dir(&rel_path.join(name), 0o700).await?;

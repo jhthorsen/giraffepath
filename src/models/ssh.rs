@@ -11,6 +11,11 @@ type Result<T> = std::result::Result<T, Error>;
 
 #[derive(Debug)]
 pub(super) enum SshCommand {
+    CopyTo {
+        rel_path: PathBuf,
+        to: PathBuf,
+        respond_to: oneshot::Sender<Result<FileEntry>>,
+    },
     MakeDir {
         rel_path: PathBuf,
         mode: i32,
@@ -139,6 +144,7 @@ async fn spawn(mut rx: mpsc::Receiver<SshCommand>, ssh: ssh2::Session) -> Result
     while let Some(command) = rx.recv().await {
         #[rustfmt::skip]
         match command {
+            SshCommand::CopyTo { rel_path, to, respond_to } => respond_to.send(sftp::copy_to(&sftp, &ssh, &home, &rel_path, &to)).ok(),
             SshCommand::MakeDir { rel_path, mode, respond_to } => respond_to.send(sftp::make_dir(&sftp, &home, &rel_path, mode)).ok(),
             SshCommand::MoveTo { rel_path, to, respond_to } => respond_to.send(sftp::move_to(&sftp, &ssh, &home, &rel_path, &to)).ok(),
             SshCommand::ReadChunk { rel_path, start, end, respond_to } => respond_to.send(sftp::read_chunk(&sftp, &home, &rel_path, start, end)).ok(),
@@ -172,6 +178,18 @@ impl SshCommander {
                 level.to_string(),
             ))),
         }
+    }
+
+    #[rustfmt::skip]
+    pub async fn copy_to(&self, rel_path: &Path, to: &Path) -> Result<FileEntry> {
+        let rel_path = clean_path(rel_path);
+        let to = clean_path(to);
+        self.check_access(&rel_path, Access::Write)?;
+        self.check_access(&to, Access::Write)?;
+
+        let (tx, rx) = oneshot::channel();
+        self.tx.send(SshCommand::CopyTo { rel_path: rel_path.to_path_buf(), to: to.to_path_buf(), respond_to: tx }).await?;
+        rx.await.map_err(|_| Error::Ssh("Failed to receive MoveTo response".into()))?
     }
 
     #[rustfmt::skip]

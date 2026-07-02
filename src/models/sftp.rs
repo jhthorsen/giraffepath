@@ -21,6 +21,54 @@ r /Public
 # rw /Upload
 #";
 
+fn copy_file(ssh: &Session, from: &Path, to: &Path) -> Result<()> {
+    let mut chan = ssh.channel_session()?;
+
+    // --update=none-fail might not be available on all systems,
+    // but it prevents clobbering an existing file if the move fails,
+    // so keeping it for now.
+    #[rustfmt::skip]
+    chan.exec(&format!("cp --update=none-fail -P -- '{}' '{}'", shell_escape(from), shell_escape(to)))?;
+    chan.read_to_end(&mut Vec::new())?; // Wait for command to finish
+    chan.wait_close()?;
+
+    if chan.exit_status()? == 0 {
+        Ok(())
+    } else {
+        Err(ioerr!(from, "Unable to copy file"))
+    }
+}
+
+pub(super) fn copy_to(
+    sftp: &Sftp,
+    ssh: &Session,
+    home: &Path,
+    from: &Path,
+    to: &Path,
+) -> Result<FileEntry> {
+    let from_path = home.join(from);
+    let to_path = home.join(from.join(to));
+
+    let to_path = match sftp.stat(&to_path).map(|s| s.is_dir()) {
+        Ok(false) | Err(_) => to_path,
+        Ok(true) => to_path.join(
+            from_path
+                .file_name()
+                .ok_or_else(|| ioerr!(to_path, "Unable to get file name"))?,
+        ),
+    };
+
+    if from_path != to_path {
+        copy_file(ssh, &from_path, &to_path)?;
+    }
+
+    FileEntry::from_path_and_stat(
+        home,
+        &to_path,
+        &sftp.stat(&to_path).map_err(|err| ioerr!(to_path, err))?,
+    )
+}
+
 pub(super) fn make_dir(sftp: &Sftp, home: &Path, rel_path: &Path, mode: i32) -> Result<()> {
     let path = home.join(rel_path);
     match sftp.stat(&path) {
@@ -49,24 +97,12 @@ fn move_file(sftp: &Sftp, ssh: &Session, from: &Path, to: &Path) -> Result<()> {
             .to_string_lossy()
     ));
 
-    let res = (|| {
-        let mut chan = ssh.channel_session()?;
-
-        // --update=none-fail might not be available on all systems,
-        // but it prevents clobbering an existing file if the move fails,
-        // so keeping it for now.
-        #[rustfmt::skip]
-        chan.exec(&format!("cp --update=none-fail -P -- '{}' '{}'", shell_escape(from), shell_escape(&tmp)))?;
-        chan.read_to_end(&mut Vec::new())?; // Wait for command to finish
-        chan.wait_close()?;
-
-        if chan.exit_status()? == 0 {
-            sftp.rename(&tmp, to, Some(RenameFlags::ATOMIC))
-                .map_err(|err| ioerr!(tmp, err))
-        } else {
-            Err(ioerr!(from, "Unable to move file"))
-        }
-    })();
+    let res = match copy_file(ssh, from, &tmp) {
+        Err(_) => Err(ioerr!(from, "Unable to move file")),
+        Ok(()) => sftp
+            .rename(&tmp, to, Some(RenameFlags::ATOMIC))
+            .map_err(|err| ioerr!(tmp, err)),
+    };
 
     if res.is_err() {
         let _ = sftp.unlink(&tmp);

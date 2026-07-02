@@ -70,7 +70,7 @@ pub struct Rule {
     pattern: String,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct Acl {
     rules: Vec<Rule>,
 }
@@ -119,25 +119,6 @@ impl Acl {
                     })
                 })
                 .collect(),
-        }
-    }
-}
-
-impl Default for Acl {
-    #[rustfmt::skip]
-    fn default() -> Self {
-        Self {
-            rules: vec![
-                Rule { access: Access::Deny,  pattern: "**".to_string() },
-                Rule { access: Access::Read,  pattern: "/Desktop".to_string() },
-                Rule { access: Access::Read,  pattern: "/Documents".to_string() },
-                Rule { access: Access::Read,  pattern: "/Downloads".to_string() },
-                Rule { access: Access::Read,  pattern: "/Music".to_string() },
-                Rule { access: Access::Read,  pattern: "/Pictures".to_string() },
-                Rule { access: Access::Write, pattern: "/Public".to_string() },
-                Rule { access: Access::Read,  pattern: "/Templates".to_string() },
-                Rule { access: Access::Read,  pattern: "/Videos".to_string() },
-            ],
         }
     }
 }
@@ -202,9 +183,25 @@ fn glob_match(pat: &[u8], path: &[u8]) -> bool {
 mod tests {
     use super::*;
 
+    #[rustfmt::skip]
+    fn build_test_acl() -> Acl {
+        Acl::parse_rules(b"#
+        # Spaces should not matter
+-  **
+r   /Desktop
+r /Documents
+r /Downloads
+r      /Music
+r /Pictures
+w /Public
+r /Templates
+r /Videos
+        #")
+    }
+
     #[test]
     fn test_default_acl_denies_others() {
-        let acl = Acl::default();
+        let acl = build_test_acl();
         assert_eq!(acl.find_rule(Path::new("projects")), Access::Deny);
         assert_eq!(acl.find_rule(Path::new(".ssh")), Access::Deny);
         assert_eq!(acl.find_rule(Path::new(".config")), Access::Deny);
@@ -289,7 +286,7 @@ mod tests {
 
     #[test]
     fn test_default_subdirs_covered() {
-        let acl = Acl::default();
+        let acl = build_test_acl();
         assert!(
             acl.find_rule(Path::new("Documents/work"))
                 .check(Access::ReadDir)

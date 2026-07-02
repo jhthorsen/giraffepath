@@ -11,18 +11,27 @@ pub struct AppState {
 }
 
 impl AppState {
-    pub fn authenticate(&self, username: &str, password: &str) -> bool {
+    pub fn authenticate(&self, username: &str, password: &str) -> Option<String> {
+        if username.is_empty() {
+            return None;
+        }
+
         let path = self.data_dir.join(format!("users/{username}/app_secrets"));
         let Ok(file) = std::fs::File::open(&path) else {
-            return false;
+            return None;
         };
 
         for line in BufReader::new(file).lines() {
-            let Ok(hash) = line else { continue };
+            let Ok(line) = line else { continue };
+            let Some((id, hash)) = line.split_once(':') else {
+                continue;
+            };
+
             let hash = hash.trim().to_string();
             if hash.is_empty() || hash.starts_with('#') {
                 continue;
             }
+
             if let Ok(parsed) = PasswordHash::new(&hash) {
                 // Copilot says:
                 // Low cost params are sufficient for high-entropy random tokens (256-bit).
@@ -31,11 +40,11 @@ impl AppState {
                 let argon2 =
                     Argon2::new(argon2::Algorithm::Argon2id, argon2::Version::V0x13, params);
                 if argon2.verify_password(password.as_bytes(), &parsed).is_ok() {
-                    return true;
+                    return Some(id.to_string());
                 }
             }
         }
 
-        false
+        None
     }
 }

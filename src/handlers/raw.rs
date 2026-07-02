@@ -28,7 +28,7 @@ pub async fn get(
         None => (0, None),
     };
 
-    let ssh = app.ssh_connection_pool.open(&username).await?;
+    let ssh = app.ssh_connection_pool.open(&username, "web").await?;
     let (file, content) = ssh
         .read_chunk(&PathBuf::from(&rel_path), start, end)
         .await?;

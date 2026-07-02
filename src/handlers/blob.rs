@@ -22,7 +22,7 @@ pub async fn get(
         return login(&url);
     };
 
-    let ssh = app.ssh_connection_pool.open(&username).await?;
+    let ssh = app.ssh_connection_pool.open(&username, "web").await?;
     let (file, content) = ssh
         .read_small_file(&PathBuf::from(&rel_path), 1024 * 1024)
         .await?;

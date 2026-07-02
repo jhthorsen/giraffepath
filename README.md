@@ -34,7 +34,7 @@ A web-based file browser and WebDAV server over SSH/SFTP, with OIDC authenticati
 - [x] MKCOL
 - [x] MOVE
 - [x] COPY
-- [ ] Per-credential ACL rules (read/write/block per path)
+- [x] Per-credential ACL rules (read/write/block per path)
 - [ ] WebDAV credential management UI (create, regenerate, delete)
 
 ### File Browser UI

@@ -34,7 +34,7 @@ pub async fn action(
         return Err("Mismatch between id and name".to_string().into());
     }
 
-    let ssh = app.ssh_connection_pool.open(&username).await?;
+    let ssh = app.ssh_connection_pool.open(&username, "web").await?;
     let rel_path = PathBuf::from(&rel_dir);
     match form.action {
         ActionFormAction::Copy => {}

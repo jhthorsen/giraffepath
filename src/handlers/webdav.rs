@@ -204,18 +204,18 @@ pub async fn serve(
     }
 
     let (username, password) = extract_basic_auth(&headers).unwrap_or_default();
-    if username.is_empty() || !app.authenticate(&username, &password) {
+    let Some(connection_id) = app.authenticate(&username, &password) else {
         return Err((
             StatusCode::UNAUTHORIZED,
             [(header::WWW_AUTHENTICATE, "Basic realm=\"giraffepath\"")],
             "Invalid username or password",
         )
             .into_response());
-    }
+    };
 
     let ssh = app
         .ssh_connection_pool
-        .open(&username)
+        .open(&username, &connection_id)
         .await
         .map_err(err!("Can't open connection"))?;
 

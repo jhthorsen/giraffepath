@@ -28,6 +28,7 @@ pub(super) enum SshCommand {
         respond_to: oneshot::Sender<Result<(FileEntry, Vec<u8>)>>,
     },
     ReadAcl {
+        name: String,
         respond_to: oneshot::Sender<Result<Acl>>,
     },
     ReadDir {
@@ -72,14 +73,14 @@ impl SshConnectionPool {
         }
     }
 
-    async fn connect(&self, id: &str) -> Result<ssh2::Session> {
+    async fn connect(&self, username: &str) -> Result<ssh2::Session> {
         let addr = env_or("GIRAFFEPATH_DEFAULT_SSH_HOST", "localhost:22");
 
         // TODO Would be nice if password protected keys could be supported
-        let private_key = self.users_dir.join(format!("{id}/{addr}.pem"));
+        let private_key = self.users_dir.join(format!("{username}/{addr}.pem"));
 
         tracing::info!(
-            connection_id = id.to_string(),
+            connection_id = username.to_string(),
             private_key = private_key.to_str(),
             "Connecting to SSH"
         );
@@ -89,7 +90,7 @@ impl SshConnectionPool {
         session.set_tcp_stream(tcp);
         session.set_compress(true);
         session.handshake()?;
-        session.userauth_pubkey_file(id, None, &private_key, None)?;
+        session.userauth_pubkey_file(username, None, &private_key, None)?;
 
         if session.authenticated() {
             Ok(session)
@@ -98,9 +99,7 @@ impl SshConnectionPool {
         }
     }
 
-    pub async fn open(&self, connection_id: &str) -> Result<SshCommander> {
-        // TODO Right now the connection_id is just the username, but the ID could be used
-        // to locate a config or a connection_id.pub file with the username@hostname inside.
+    pub async fn open(&self, username: &str, connection_id: &str) -> Result<SshCommander> {
         let mut pool = self.connections.lock().await;
         if let Some(ssh) = pool.get(connection_id)
             && !ssh.tx.is_closed()
@@ -109,12 +108,13 @@ impl SshConnectionPool {
         }
 
         let (tx, rx) = mpsc::channel(16); // TODO Is 16 enough for the channel buffer?
-        let ssh = self.connect(connection_id).await?;
+        let ssh = self.connect(username).await?;
         tokio::spawn(spawn(rx, ssh));
 
+        #[rustfmt::skip]
         let acl = {
             let (otx, orx) = oneshot::channel();
-            tx.send(SshCommand::ReadAcl { respond_to: otx }).await?;
+            tx.send(SshCommand::ReadAcl { name: connection_id.to_owned(), respond_to: otx }).await?;
             match orx.await {
                 Ok(Ok(acl)) => acl,
                 _ => Acl::default(),
@@ -123,10 +123,11 @@ impl SshConnectionPool {
 
         let commander = SshCommander {
             acl: Arc::new(RwLock::new(acl)),
+            connection_id: connection_id.to_owned(),
             tx,
         };
 
-        pool.insert(connection_id.to_string(), commander.clone());
+        pool.insert(connection_id.to_owned(), commander.clone());
         Ok(commander)
     }
 }
@@ -141,7 +142,7 @@ async fn spawn(mut rx: mpsc::Receiver<SshCommand>, ssh: ssh2::Session) -> Result
             SshCommand::MakeDir { rel_path, mode, respond_to } => respond_to.send(sftp::make_dir(&sftp, &home, &rel_path, mode)).ok(),
             SshCommand::MoveTo { rel_path, to, respond_to } => respond_to.send(sftp::move_to(&sftp, &ssh, &home, &rel_path, &to)).ok(),
             SshCommand::ReadChunk { rel_path, start, end, respond_to } => respond_to.send(sftp::read_chunk(&sftp, &home, &rel_path, start, end)).ok(),
-            SshCommand::ReadAcl { respond_to } => respond_to.send(sftp::read_acl(&sftp, &home)).ok(),
+            SshCommand::ReadAcl { name, respond_to } => respond_to.send(sftp::read_acl(&sftp, &home, &name)).ok(),
             SshCommand::ReadDir { rel_path, respond_to } => respond_to.send(sftp::read_dir(&sftp, &home, &rel_path)).ok(),
             SshCommand::ReadSmallFile { rel_path, max_size, respond_to } => respond_to.send(sftp::read_small_file(&sftp, &home, &rel_path, max_size)).ok(),
             SshCommand::RestoreFromTrash { id, respond_to } => respond_to.send(sftp::restore_from_trash(&sftp, &ssh, &home, &id)).ok(),
@@ -157,6 +158,7 @@ async fn spawn(mut rx: mpsc::Receiver<SshCommand>, ssh: ssh2::Session) -> Result
 #[derive(Clone)]
 pub struct SshCommander {
     acl: Arc<RwLock<Acl>>,
+    connection_id: String,
     tx: mpsc::Sender<SshCommand>,
 }
 
@@ -197,7 +199,7 @@ impl SshCommander {
     #[rustfmt::skip]
     pub async fn read_acl(&self) -> Result<Acl> {
         let (tx, rx) = oneshot::channel();
-        self.tx.send(SshCommand::ReadAcl { respond_to: tx }).await?;
+        self.tx.send(SshCommand::ReadAcl { name: self.connection_id.clone(), respond_to: tx }).await?;
         rx.await.map_err(|_| Error::Ssh("Failed to receive Acl".into()))?
     }
 

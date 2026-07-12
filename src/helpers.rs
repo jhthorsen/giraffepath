@@ -1,8 +1,9 @@
+use crate::models;
 pub use crate::{AppState, request_context::RequestContext};
 pub use askama::Template;
 pub use axum::extract::{OriginalUri, Path, Query, State};
 use axum::http::HeaderMap;
-use axum::http::StatusCode;
+pub use axum::http::StatusCode;
 pub use axum::response::{Html, IntoResponse, Redirect, Response};
 use base64::{Engine as _, engine::general_purpose::STANDARD as B64};
 use reqwest::header;
@@ -20,6 +21,14 @@ pub struct ErrorTemplate {
     status: StatusCode,
 }
 
+pub fn err(status: StatusCode, friendly: &str) -> ErrorTemplate {
+    ErrorTemplate {
+        friendly: friendly.to_string(),
+        redirect: None,
+        status,
+    }
+}
+
 impl From<askama::Error> for ErrorTemplate {
     fn from(err: askama::Error) -> Self {
         tracing::error!(friendly = err.to_string(), error = err.to_string());
@@ -31,35 +40,22 @@ impl From<askama::Error> for ErrorTemplate {
     }
 }
 
-impl From<&str> for ErrorTemplate {
-    fn from(err: &str) -> Self {
-        tracing::error!(friendly = err.to_string(), error = err.to_string());
-        ErrorTemplate {
-            friendly: err.to_string(),
-            redirect: None,
-            status: StatusCode::BAD_REQUEST,
-        }
-    }
-}
+impl From<models::error::Error> for crate::helpers::ErrorTemplate {
+    fn from(err: models::error::Error) -> Self {
+        let status = match err {
+            models::error::Error::Acl(_) => StatusCode::FORBIDDEN,
+            models::error::Error::Auth(_) => StatusCode::FORBIDDEN,
+            models::error::Error::Io(_) => StatusCode::INTERNAL_SERVER_ERROR,
+            models::error::Error::Ssh(_) => StatusCode::INTERNAL_SERVER_ERROR,
+        };
 
-impl From<String> for ErrorTemplate {
-    fn from(err: String) -> Self {
-        tracing::error!(friendly = err.to_string(), error = err.to_string());
-        ErrorTemplate {
-            friendly: err.to_string(),
-            redirect: None,
-            status: StatusCode::BAD_REQUEST,
-        }
-    }
-}
+        if status == StatusCode::INTERNAL_SERVER_ERROR {}
 
-impl From<crate::models::error::Error> for crate::helpers::ErrorTemplate {
-    fn from(err: crate::models::error::Error) -> Self {
         tracing::error!(friendly = err.to_string(), error = err.to_string());
         crate::helpers::ErrorTemplate {
             friendly: err.to_string(),
             redirect: None,
-            status: StatusCode::INTERNAL_SERVER_ERROR,
+            status,
         }
     }
 }

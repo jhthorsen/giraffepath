@@ -1,11 +1,13 @@
 <!DOCTYPE html>
 <html lang="en">
+
 <head>
   <title>Error - Giraffepath</title>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <link rel="stylesheet" href="/static/pico@2.css">
 </head>
+
 <body>
   <nav class="container-fluid">
     <ul>
@@ -16,14 +18,19 @@
     </ul>
   </nav>
 
-  <main class="container-fluid">
+  <main class="container" style="max-width: 40rem; margin-top: 10vh;">
     <article>
       <header>
-        <h1>Internal Server Error</h1>
+        <h1>{{ status.to_string() }}</h1>
       </header>
 
       <p>{{ friendly }}</p>
+
+      {% if status == StatusCode::FORBIDDEN || status == StatusCode::UNAUTHORIZED %}
+        <p><a href="/auth/login">Log in</a></p>
+      {% endif %}
     </article>
   </main>
 </body>
+
 </html>

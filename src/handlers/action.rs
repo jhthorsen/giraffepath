@@ -31,7 +31,7 @@ pub async fn action(
     };
 
     if form.id.len() != form.name.len() {
-        return Err("Mismatch between id and name".to_string().into());
+        return Err(err(StatusCode::BAD_REQUEST, "Mismatch between id and name"));
     }
 
     let ssh = app.ssh_connection_pool.open(&username, "web").await?;

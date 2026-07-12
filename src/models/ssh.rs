@@ -100,7 +100,7 @@ impl SshConnectionPool {
         if session.authenticated() {
             Ok(session)
         } else {
-            Err(Error::Ssh("Authentication failed".into()))
+            Err(Error::Auth("Authentication failed".into()))
         }
     }
 

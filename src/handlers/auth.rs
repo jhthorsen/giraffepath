@@ -57,13 +57,13 @@ pub async fn callback(
     let _ = session.remove::<String>(REDIRECT_TO).await;
 
     // Verify CSRF state before doing anything with the code.
-    let stored_state = stored_state.ok_or("Missing CSRF state in session")?;
+    let stored_state = stored_state.ok_or(unauthorized("Missing CSRF state in session"))?;
     if stored_state != query.state {
-        return Err("CSRF state mismatch".into());
+        return Err(err(StatusCode::BAD_REQUEST, "CSRF state mismatch"));
     }
 
     let pkce_verifier =
-        PkceCodeVerifier::new(pkce_secret.ok_or("Missing PKCE verifier in session")?);
+        PkceCodeVerifier::new(pkce_secret.ok_or(unauthorized("Missing PKCE verifier in session"))?);
 
     let client = reqwest::Client::new();
     let token = state
@@ -72,7 +72,7 @@ pub async fn callback(
         .set_pkce_verifier(pkce_verifier)
         .request_async(&client)
         .await
-        .map_err(|err| format!("Unable to exchange code: {err}"))?;
+        .map_err(|r| unauthorized(&format!("Unable to exchange code: {r}")))?;
 
     let client = reqwest::Client::new();
     let user: UserInfo = client
@@ -80,13 +80,16 @@ pub async fn callback(
         .bearer_auth(token.access_token().secret())
         .send()
         .await
-        .map_err(|err| format!("Unable get userinfo: {err}"))?
+        .map_err(|err| unauthorized(&format!("Unable get userinfo: {err}")))?
         .json()
         .await
-        .map_err(|err| format!("Unable to parse userinfo: {err}"))?;
+        .map_err(|err| unauthorized(&format!("Unable to parse userinfo: {err}")))?;
 
     if !is_valid_username(&user.preferred_username) {
-        return Err(format!("Invalid username from IdP: {:?}", user.preferred_username).into());
+        return Err(unauthorized(&format!(
+            "Invalid username from IdP: {:?}",
+            user.preferred_username,
+        )));
     }
 
     let _ = session.insert("email", &user.email).await;
@@ -95,7 +98,7 @@ pub async fn callback(
     session
         .save()
         .await
-        .map_err(|err| format!("Unable to save session: {err}"))?;
+        .map_err(|err| unauthorized(&format!("Unable to save session: {err}")))?;
 
     let destination = redirect_to
         .filter(|p| is_safe_redirect(p))
@@ -131,7 +134,7 @@ pub async fn login(
     session
         .cycle_id()
         .await
-        .map_err(|err| format!("Unable to cycle session: {err}"))?;
+        .map_err(|err| unauthorized(&format!("Unable to cycle session: {err}")))?;
 
     let _ = session.insert(CSRF_STATE, csrf_token.secret()).await;
     let _ = session.insert(PKCE_SECRET, pkce_verifier.secret()).await;
@@ -145,4 +148,8 @@ pub async fn login(
 pub async fn logout(session: Session) -> impl IntoResponse {
     session.delete().await.ok();
     axum::response::Redirect::to("/")
+}
+
+fn unauthorized(reason: &str) -> ErrorTemplate {
+    err(StatusCode::UNAUTHORIZED, reason)
 }

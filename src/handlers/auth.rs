@@ -89,12 +89,6 @@ pub async fn callback(
         return Err(format!("Invalid username from IdP: {:?}", user.preferred_username).into());
     }
 
-    // Cycle the session ID to prevent session fixation attacks.
-    session
-        .cycle_id()
-        .await
-        .map_err(|err| format!("Unable to cycle session: {err}"))?;
-
     let _ = session.insert("email", &user.email).await;
     let _ = session.insert("username", &user.preferred_username).await;
 
@@ -122,7 +116,7 @@ pub async fn login(
     State(state): State<AppState>,
     Query(query): Query<LoginQuery>,
     session: Session,
-) -> impl IntoResponse {
+) -> HttpResult {
     let (pkce_challenge, pkce_verifier) = PkceCodeChallenge::new_random_sha256();
     let (auth_url, csrf_token) = state
         .oauth_client
@@ -133,13 +127,19 @@ pub async fn login(
         .set_pkce_challenge(pkce_challenge)
         .url();
 
+    // Cycle the session ID to prevent session fixation attacks.
+    session
+        .cycle_id()
+        .await
+        .map_err(|err| format!("Unable to cycle session: {err}"))?;
+
     let _ = session.insert(CSRF_STATE, csrf_token.secret()).await;
     let _ = session.insert(PKCE_SECRET, pkce_verifier.secret()).await;
     if let Some(redirect_to) = query.redirect_to.filter(|p| is_safe_redirect(p)) {
         let _ = session.insert(REDIRECT_TO, redirect_to).await;
     }
 
-    axum::response::Redirect::to(auth_url.as_str())
+    Ok(axum::response::Redirect::to(auth_url.as_str()).into_response())
 }
 
 pub async fn logout(session: Session) -> impl IntoResponse {

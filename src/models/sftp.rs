@@ -353,6 +353,12 @@ pub(super) fn write_file(sftp: &Sftp, home: &Path, rel_path: &Path, content: &[u
     ));
 
     let res = (|| {
+        for p in path.ancestors().skip(1).collect::<Vec<_>>().iter().rev() {
+            if sftp.stat(p).is_err() {
+                sftp.mkdir(p, 0o700).ok();
+            }
+        }
+
         let mut fh = sftp
             .open_mode(
                 &tmp,

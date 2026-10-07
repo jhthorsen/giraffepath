@@ -39,7 +39,7 @@ pub async fn action(
     match form.action {
         ActionFormAction::Copy => {
             for (id, name) in form.id.iter().zip(&form.name) {
-                ssh.copy_to(&rel_path.join(id), &PathBuf::from(name))
+                ssh.copy_to(&PathBuf::from(id), &PathBuf::from(name))
                     .await?;
             }
         }
@@ -50,7 +50,7 @@ pub async fn action(
         }
         ActionFormAction::MoveTo => {
             for (id, name) in form.id.iter().zip(&form.name) {
-                ssh.move_to(&rel_path.join(id), &PathBuf::from(name))
+                ssh.move_to(&rel_path.join(id), &rel_path.join(name))
                     .await?;
             }
         }

@@ -28,7 +28,7 @@ fn copy_file(ssh: &Session, from: &Path, to: &Path) -> Result<()> {
     // but it prevents clobbering an existing file if the move fails,
     // so keeping it for now.
     #[rustfmt::skip]
-    chan.exec(&format!("cp --update=none-fail -P -- '{}' '{}'", shell_escape(from), shell_escape(to)))?;
+    chan.exec(&format!("cp --update=none-fail -R -P -- '{}' '{}'", shell_escape(from), shell_escape(to)))?;
     chan.read_to_end(&mut Vec::new())?; // Wait for command to finish
     chan.wait_close()?;
 
@@ -47,26 +47,54 @@ pub(super) fn copy_to(
     to: &Path,
 ) -> Result<FileEntry> {
     let from_path = home.join(from);
-    let to_path = home.join(from.join(to));
-
-    let to_path = match sftp.stat(&to_path).map(|s| s.is_dir()) {
-        Ok(false) | Err(_) => to_path,
-        Ok(true) => to_path.join(
+    let to_path = home.join(to);
+    let (parent, name) = match sftp.stat(&to_path).map(|s| s.is_dir()) {
+        Ok(true) => (
+            to_path.as_path(),
             from_path
+                .file_name()
+                .ok_or_else(|| ioerr!(to_path, "Unable to get file name"))?,
+        ),
+        Ok(false) | Err(_) => (
+            to_path
+                .parent()
+                .ok_or_else(|| ioerr!(to_path, "Unable to get parent directory"))?,
+            to_path
                 .file_name()
                 .ok_or_else(|| ioerr!(to_path, "Unable to get file name"))?,
         ),
     };
 
-    if from_path != to_path {
-        copy_file(ssh, &from_path, &to_path)?;
+    let mut candidate = parent.join(name);
+    for copy_number in 1.. {
+        if candidate != from_path && sftp.stat(&candidate).is_err() {
+            break;
+        }
+        candidate = parent.join(copy_name(name, copy_number));
     }
+
+    copy_file(ssh, &from_path, &candidate)?;
 
     FileEntry::from_path_and_stat(
         home,
-        &to_path,
-        &sftp.stat(&to_path).map_err(|err| ioerr!(to_path, err))?,
+        &candidate,
+        &sftp
+            .stat(&candidate)
+            .map_err(|err| ioerr!(candidate, err))?,
     )
+}
+
+fn copy_name(name: &std::ffi::OsStr, copy_number: usize) -> String {
+    let name = name.to_string_lossy();
+    let (stem, extension) = match name.rsplit_once('.') {
+        Some((stem, extension)) if !stem.is_empty() => (stem, format!(".{extension}")),
+        _ => (name.as_ref(), String::new()),
+    };
+    let suffix = match copy_number {
+        1 => " copy".to_string(),
+        n => format!(" copy {n}"),
+    };
+    format!("{stem}{suffix}{extension}")
 }
 
 pub(super) fn make_dir(sftp: &Sftp, home: &Path, rel_path: &Path, mode: i32) -> Result<()> {
@@ -121,7 +149,7 @@ pub(super) fn move_to(
     to: &Path,
 ) -> Result<FileEntry> {
     let from_path = home.join(from);
-    let to_path = home.join(from.join(to));
+    let to_path = home.join(to);
 
     let to_path = match sftp.stat(&to_path).map(|s| s.is_dir()) {
         Ok(false) | Err(_) => to_path,
@@ -382,4 +410,17 @@ pub(super) fn write_file(sftp: &Sftp, home: &Path, rel_path: &Path, content: &[u
     }
 
     res
+}
+
+#[cfg(test)]
+mod tests {
+    use super::copy_name;
+    use std::ffi::OsStr;
+
+    #[test]
+    fn copy_names_match_finder_style() {
+        assert_eq!(copy_name(OsStr::new("report.pdf"), 1), "report copy.pdf");
+        assert_eq!(copy_name(OsStr::new("report.pdf"), 2), "report copy 2.pdf");
+        assert_eq!(copy_name(OsStr::new(".env"), 1), ".env copy");
+    }
 }

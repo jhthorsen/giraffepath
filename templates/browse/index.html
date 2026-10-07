@@ -1,4 +1,5 @@
 {% extends "layouts/base.html" %}
+{% import "partials/file_icon.html" as macros %}
 {% block nav_items %}
 <li><a href="/{{ username }}">Giraffepath</a></li>
 {% endblock %}
@@ -27,10 +28,11 @@
         </td>
         <td>
           {% if file.is_dir %}
-          <a href="/{{ username }}/browse/{{ file.rel_path }}" title="{{ file.name }}"><span>📁</span> {{ file.name
-            }}</a>
+          <a href="/{{ username }}/browse/{{ file.rel_path }}" class="action-browse" title="{{ file.name }}">
+            {{ macros::file_icon(file.is_dir, file.extension().unwrap_or_default().to_ascii_lowercase()) }} {{ file.name }}</a>
           {% else %}
-          <a href="/{{ username }}/blob/{{ file.rel_path }}" title="{{ file.name }}"><span>📄</span> {{ file.name }}</a>
+          <a href="/{{ username }}/blob/{{ file.rel_path }}" class="action-blob" title="{{ file.name }}">
+            {{ macros::file_icon(file.is_dir, file.extension().unwrap_or_default().to_ascii_lowercase()) }} {{ file.name }}</a>
           {% endif %}
         </td>
         <td>{{ file.size_human() }}</td>
@@ -119,6 +121,7 @@
         overflow: hidden;
         text-overflow: ellipsis;
       }
+
     }
 
     #browser_file_dropdown {

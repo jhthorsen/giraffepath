@@ -9,16 +9,13 @@
   <meta name="nonce" content="{{ ctx.nonce }}">
   <meta name="fetch-headers" content="'x-nonce':'{{ ctx.nonce }}'">
   <meta http-equiv="Content-Security-Policy" content="script-src 'self' 'unsafe-eval' 'nonce-{{ ctx.nonce }}'">
-  <script nonce="{{ ctx.nonce }}">
-    window.Giraffepath = window.Giraffepath || {
-      notification: (message) => {
-        return `<div class="notification" on:load="setTimeout(() => el.destroy(), 3000)" data-swap="append:#notifications">${message}</div>`
-      },
-    }
-  </script>
-
   <link rel="stylesheet" href="/static/pico@2.css">
   <style>
+    @font-face {
+      font-family: "Nerd Font Symbols";
+      src: url("/static/nerd-font-symbols.ttf") format("truetype");
+    }
+
     :root {
       --form-element-spacing-vertical-small: 0.2rem;
       --form-element-spacing-horizontal-small: 0.4rem;
@@ -192,6 +189,62 @@
 
     .nowrap {
       white-space: nowrap;
+    }
+
+    .icon {
+      display: inline-block;
+      width: 1.5em;
+      font-family: "Nerd Font Symbols";
+      color: hsl(215 16% 58%);
+      text-align: center;
+
+      &::before {
+        font-family: var(--pico-font-family);
+      }
+    }
+
+    .directory {
+      color: hsl(45 93% 47%);
+    }
+
+    .code {
+      color: hsl(24 94% 53%);
+    }
+
+    .javascript {
+      color: hsl(48 96% 53%);
+    }
+
+    .web {
+      color: hsl(198 93% 60%);
+    }
+
+    .script {
+      color: hsl(142 71% 45%);
+    }
+
+    .config {
+      color: hsl(258 90% 66%);
+    }
+
+    .document {
+      color: hsl(4 100% 75%);
+    }
+
+    .archive {
+      color: hsl(38 92% 50%);
+    }
+
+    .image {
+      color: hsl(329 86% 62%);
+    }
+
+    .audio {
+      color: hsl(172 66% 50%);
+    }
+
+    .video {
+      color: hsl(187 71% 44%);
     }
   </style>
   {% endif %}

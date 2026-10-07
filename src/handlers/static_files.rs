@@ -4,8 +4,8 @@ use axum::response::{IntoResponse, Response};
 
 const IDIOMORPH_JS: &[u8] = include_bytes!("../../static/idiomorph.min.js");
 const PICO_CSS: &[u8] = include_bytes!("../../static/pico.min.css");
-const SSR_JS: &[u8] = include_bytes!("../../static/ssr.js");
 const NERD_FONT_SYMBOLS: &[u8] = include_bytes!("../../static/SymbolsNerdFontMono-Regular.ttf");
+const BATSIGNAL_JS: &[u8] = include_bytes!("../../static/batsignal.js");
 
 pub async fn get(Path(name): Path<String>) -> Response {
     let Some((name, ext)) = name.rsplit_once(".") else {
@@ -25,10 +25,9 @@ pub async fn get(Path(name): Path<String>) -> Response {
     };
 
     match name {
-        "idiomorph" => ([ct], IDIOMORPH_JS).into_response(),
         "pico" => ([ct], PICO_CSS).into_response(),
-        "ssr" => ([ct], SSR_JS).into_response(),
         "nerd-font-symbols" => ([ct], NERD_FONT_SYMBOLS).into_response(),
+        "batsignal" => ([ct], [IDIOMORPH_JS, BATSIGNAL_JS].concat()).into_response(),
         _ => StatusCode::NOT_FOUND.into_response(),
     }
 }

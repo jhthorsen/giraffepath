@@ -4,7 +4,7 @@
 {% endblock %}
 
 {% block content %}
-<main class="blob-page" data-init="@listen(window, 'scroll', Giraffepath.scrollBlobPage)">
+<main class="blob-page" on:load="ctx.listen(window, 'scroll', handleBlobPageScroll)">
   <header class="offscreen">
     <h1>Preview {{ username }}'s {{ file.rel_path }} file</h1>
   </header>
@@ -18,8 +18,9 @@
   {% else if mime.type_() == "audio" %}
   <div class="media-wrapper">
     <canvas></canvas>
-    <audio controls preload="none" data-init="$audioVizId = 0" on:play="$audioVizId = Giraffepath.audioVisualizer(el)"
-      on:pause="clearInterval($audioVizId)" on:ended="clearInterval($audioVizId)">
+    <audio controls preload="none" on:load on:play="el.dataset.audioVizId = visualizeBlobAudio(el)"
+      on:pause="clearInterval(parseInt(el.dataset.audioVizId))"
+      on:ended="clearInterval(parseInt(el.dataset.audioVizId))">
       <source src="/{{ username }}/raw/{{ file.rel_path }}" type="{{ mime }}">
       Your browser does not support the audio element.
     </audio>
@@ -34,18 +35,16 @@
   {% else if mime.subtype() == "pdf" %}
   <embed src="/{{ username }}/raw/{{ file.rel_path }}" type="application/pdf" width="100%" height="600px" />
   {% else if !content.is_empty() %}
-  <pre><code
-      data-ext="{{ file.extension().unwrap_or("") }}"
-      data-mime="{{ mime.subtype() }}"
-      data-init="Giraffepath.syntaxHighlight(el)">{{ content }}</code></pre>
+  <pre><code data-ext="{{ file.extension().unwrap_or("") }}" data-mime="{{ mime.subtype() }}"
+    on:load="highlightBlobSourceCode(el)">{{ content }}</code></pre>
   {% else %}
   <em>Can't display {{ mime }}.</em>
   {% endif %}
 </main>
 
 <script nonce="{{ ctx.nonce }}">
-  window.Giraffepath.scrollBlobPage = () => {
-    const self = Giraffepath.scrollBlobPage;
+  function handleBlobPageScroll() {
+    const self = handleBlobPageScroll
     self.ticking = self.ticking || window.requestAnimationFrame(() => {
       const y = window.scrollY
       if (y <= 40 || Math.abs((self.lastScrollY || 0) - y) > 300) {
@@ -59,7 +58,7 @@
     })
   }
 
-  window.Giraffepath.syntaxHighlight = async ($code_block) => {
+  async function highlightBlobSourceCode($code_block) {
     try {
       const {codeToHtml, bundledLanguages} = await import("https://esm.sh/shiki@1.0.0")
       const ext = $code_block.dataset.ext
@@ -73,7 +72,7 @@
     }
   }
 
-  window.Giraffepath.audioVisualizer = ($audio) => {
+  function visualizeBlobAudio($audio) {
     const fps = 24
     const context = new AudioContext()
     const src = context.createMediaElementSource($audio)

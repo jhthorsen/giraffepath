@@ -1,6 +1,6 @@
 {% extends "layouts/base.html" %}
 {% block nav_items %}
-  <li><a href="/{{ username }}">Giraffepath</a></li>
+<li><a href="/{{ username }}">Giraffepath</a></li>
 {% endblock %}
 
 {% block content %}
@@ -21,25 +21,26 @@
     </thead>
     <tbody>
       {% for file in files %}
-        <tr data-name="{{ file.name }}">
-          <td>
-            <input role="toggle" type="checkbox" name="id[]" value="{{ file.rel_path }}">
-          </td>
-          <td>
-            {% if file.is_dir %}
-              <a href="/{{ username }}/browse/{{ file.rel_path }}" title="{{ file.name }}"><span>📁</span> {{ file.name }}</a>
-            {% else %}
-              <a href="/{{ username }}/blob/{{ file.rel_path }}" title="{{ file.name }}"><span>📄</span> {{ file.name }}</a>
-            {% endif %}
-          </td>
-          <td>{{ file.size_human() }}</td>
-          <td>
-            <details class="dropdown simple" aria-label="More actions">
-              <summary data-init on:click="Giraffepath.showBrowserDropdown(el, evt)">⋮</summary>
-            </details>
-          </td>
-          <td>{{ file.mtime_human() }}</td>
-        </tr>
+      <tr data-name="{{ file.name }}">
+        <td>
+          <input role="toggle" type="checkbox" name="id[]" value="{{ file.rel_path }}">
+        </td>
+        <td>
+          {% if file.is_dir %}
+          <a href="/{{ username }}/browse/{{ file.rel_path }}" title="{{ file.name }}"><span>📁</span> {{ file.name
+            }}</a>
+          {% else %}
+          <a href="/{{ username }}/blob/{{ file.rel_path }}" title="{{ file.name }}"><span>📄</span> {{ file.name }}</a>
+          {% endif %}
+        </td>
+        <td>{{ file.size_human() }}</td>
+        <td>
+          <details class="dropdown simple" aria-label="More actions">
+            <summary data-init on:click="Giraffepath.showBrowserDropdown(el, evt)">⋮</summary>
+          </details>
+        </td>
+        <td>{{ file.mtime_human() }}</td>
+      </tr>
       {% endfor %}
     </tbody>
   </table>
@@ -48,7 +49,8 @@
       <form action="/{{ username }}/action/{{ rel_dir }}" method="post" data-history="none">
         <fieldset role="group">
           <input type="text" name="name[]" autocomplete="none" required>
-          <button type="submit" name="action" value="move_to" class="icon-chevron" aria-label="Rename file" title="Rename file"><span class="offscreen">Rename</span></button>
+          <button type="submit" name="action" value="move_to" class="icon-chevron" aria-label="Rename file"
+            title="Rename file"><span class="offscreen">Rename</span></button>
         </fieldset>
         <input type="hidden" name="id[]">
       </form>
@@ -57,7 +59,8 @@
       <form action="/{{ username }}/action/{{ rel_dir }}" method="post" data-history="none">
         <fieldset role="group">
           <input type="hidden" name="name[]" autocomplete="none" required>
-          <button type="submit" name="action" value="trash" class="outline secondary" aria-label="Move file to Trash" title="Move file to Trash">Trash</button>
+          <button type="submit" name="action" value="trash" class="outline secondary" aria-label="Move file to Trash"
+            title="Move file to Trash">Trash</button>
         </fieldset>
         <input type="hidden" name="id[]">
       </form>
@@ -66,64 +69,66 @@
 </main>
 
 <script nonce="{{ ctx.nonce }}">
-Giraffepath.showBrowserDropdown = (el, evt) => {
-  const $ul = document.getElementById('browser_file_dropdown')
-  $ul.setAttribute('hidden', 'hidden')
+  Giraffepath.showBrowserDropdown = (el, evt) => {
+    const $ul = document.getElementById('browser_file_dropdown')
+    $ul.setAttribute('hidden', 'hidden')
 
-  const name = el.closest('tr').dataset.name
-  for (const $i of $ul.querySelectorAll('[name="id[]"]')) $i.value = name
-  for (const $i of $ul.querySelectorAll('[name="name[]"]')) $i.value = $i.placeholder = name
+    const name = el.closest('tr').dataset.name
+    for (const $i of $ul.querySelectorAll('[name="id[]"]')) $i.value = name
+    for (const $i of $ul.querySelectorAll('[name="name[]"]')) $i.value = $i.placeholder = name
 
-  el.closest('details').appendChild($ul)
-  $ul.removeAttribute('hidden')
-}
+    el.closest('details').appendChild($ul)
+    $ul.removeAttribute('hidden')
+  }
 </script>
 
 <style nonce="{{ ctx.nonce }}">
-.browser-page {
-  a,
-  a:hover {
-    --pico-text-decoration: none;
+  .browser-page {
+
+    a,
+    a:hover {
+      --pico-text-decoration: none;
+    }
+
+    table {
+
+      th,
+      td {
+        padding: calc(var(--pico-spacing) / 2) calc(var(--pico-spacing) / 3);
+      }
+
+      td {
+        white-space: nowrap;
+      }
+
+      td:nth-child(1) {
+        width: 1em;
+      }
+
+      td:nth-child(2) {
+        width: 100%;
+      }
+
+      td:nth-child(3),
+      td:nth-child(4) {
+        text-align: right;
+      }
+
+      a {
+        display: block;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+    }
+
+    #browser_file_dropdown {
+      right: 0;
+      left: auto;
+
+      fieldset {
+        min-width: 200px;
+      }
+    }
   }
-
-  table {
-    th,
-    td {
-      padding: calc(var(--pico-spacing) / 2) calc(var(--pico-spacing) / 3);
-    }
-
-    td {
-      white-space: nowrap;
-    }
-
-    td:nth-child(1) {
-      width: 1em;
-    }
-
-    td:nth-child(2) {
-      width: 100%;
-    }
-
-    td:nth-child(3),
-    td:nth-child(4) {
-      text-align: right;
-    }
-
-    a {
-      display: block;
-      overflow: hidden;
-      text-overflow: ellipsis;
-    }
-  }
-
-  #browser_file_dropdown {
-    right: 0;
-    left: auto;
-
-    fieldset {
-      min-width: 200px;
-    }
-  }
-}
 </style>
 {% endblock %}

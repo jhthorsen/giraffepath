@@ -1,6 +1,6 @@
 {% extends "layouts/base.html" %}
 {% block nav_items %}
-  <li><a href="/{{ username }}">Giraffepath</a></li>
+<li><a href="/{{ username }}">Giraffepath</a></li>
 {% endblock %}
 
 {% block content %}
@@ -11,200 +11,197 @@
 
   {% set mime = file.guess_mime() %}
   {% if mime.type_() == "image" %}
-    <label class="media-wrapper">
-      <input type="checkbox" class="offscreen" title="Click to view full size">
-      <img src="/{{ username }}/raw/{{ file.rel_path }}" alt="Picture of {{ file.name }}">
-    </label>
+  <label class="media-wrapper">
+    <input type="checkbox" class="offscreen" title="Click to view full size">
+    <img src="/{{ username }}/raw/{{ file.rel_path }}" alt="Picture of {{ file.name }}">
+  </label>
   {% else if mime.type_() == "audio" %}
-    <div class="media-wrapper">
-      <canvas></canvas>
-      <audio controls preload="none"
-        data-init="$audioVizId = 0"
-        on:play="$audioVizId = Giraffepath.audioVisualizer(el)"
-        on:pause="clearInterval($audioVizId)"
-        on:ended="clearInterval($audioVizId)">
-        <source src="/{{ username }}/raw/{{ file.rel_path }}" type="{{ mime }}">
-        Your browser does not support the audio element.
-      </audio>
-    </div>
+  <div class="media-wrapper">
+    <canvas></canvas>
+    <audio controls preload="none" data-init="$audioVizId = 0" on:play="$audioVizId = Giraffepath.audioVisualizer(el)"
+      on:pause="clearInterval($audioVizId)" on:ended="clearInterval($audioVizId)">
+      <source src="/{{ username }}/raw/{{ file.rel_path }}" type="{{ mime }}">
+      Your browser does not support the audio element.
+    </audio>
+  </div>
   {% else if mime.type_() == "video" %}
-    <div class="media-wrapper">
-      <video controls preload="metadata">
-        <source src="/{{ username }}/raw/{{ file.rel_path }}" type="{{ mime }}">
-        Your browser does not support the video tag.
-      </video>
-    </div>
+  <div class="media-wrapper">
+    <video controls preload="metadata">
+      <source src="/{{ username }}/raw/{{ file.rel_path }}" type="{{ mime }}">
+      Your browser does not support the video tag.
+    </video>
+  </div>
   {% else if mime.subtype() == "pdf" %}
-    <embed src="/{{ username }}/raw/{{ file.rel_path }}" type="application/pdf" width="100%" height="600px"/>
+  <embed src="/{{ username }}/raw/{{ file.rel_path }}" type="application/pdf" width="100%" height="600px" />
   {% else if !content.is_empty() %}
-    <pre><code
+  <pre><code
       data-ext="{{ file.extension().unwrap_or("") }}"
       data-mime="{{ mime.subtype() }}"
       data-init="Giraffepath.syntaxHighlight(el)">{{ content }}</code></pre>
   {% else %}
-    <em>Can't display {{ mime }}.</em>
+  <em>Can't display {{ mime }}.</em>
   {% endif %}
 </main>
 
 <script nonce="{{ ctx.nonce }}">
-window.Giraffepath.scrollBlobPage = () => {
-  const self = Giraffepath.scrollBlobPage;
-  self.ticking = self.ticking || window.requestAnimationFrame(() => {
-    const y = window.scrollY
-    if (y <= 40 || Math.abs((self.lastScrollY || 0) - y) > 300) {
-      document.querySelector('nav').classList.remove('hide')
-      self.lastScrollY = y
-    } else if (y > (self.lastScrollY || 0) && y > 40) {
-      document.querySelector('nav').classList.add('hide')
-      self.lastScrollY = y
-    }
-    self.ticking = 0
-  })
-}
-
-window.Giraffepath.syntaxHighlight = async ($code_block) => {
-  try {
-    const {codeToHtml, bundledLanguages} = await import("https://esm.sh/shiki@1.0.0")
-    const ext = $code_block.dataset.ext
-    const mime = $code_block.dataset.mime.replace(/x-/, "");
-    const lang = mime in bundledLanguages ? mime : ext in bundledLanguages ? ext : "plaintext"
-    const theme = "tokyo-night"
-    const $pre = $code_block.closest("pre") || $code_block
-    $pre.outerHTML = await codeToHtml($code_block.innerText, {lang, theme})
-  } catch (err) {
-    console.error($code_block, err)
+  window.Giraffepath.scrollBlobPage = () => {
+    const self = Giraffepath.scrollBlobPage;
+    self.ticking = self.ticking || window.requestAnimationFrame(() => {
+      const y = window.scrollY
+      if (y <= 40 || Math.abs((self.lastScrollY || 0) - y) > 300) {
+        document.querySelector('nav').classList.remove('hide')
+        self.lastScrollY = y
+      } else if (y > (self.lastScrollY || 0) && y > 40) {
+        document.querySelector('nav').classList.add('hide')
+        self.lastScrollY = y
+      }
+      self.ticking = 0
+    })
   }
-}
 
-window.Giraffepath.audioVisualizer = ($audio) => {
-  const fps = 24
-  const context = new AudioContext()
-  const src = context.createMediaElementSource($audio)
-  const analyser = context.createAnalyser()
-
-  src.connect(analyser)
-  analyser.connect(context.destination)
-  analyser.fftSize = 256
-
-  const canvas = $audio.parentNode.querySelector("canvas")
-  const ctx = canvas.getContext("2d")
-  const bufferLength = analyser.frequencyBinCount
-  const dataArray = new Uint8Array(bufferLength)
-
-  return setInterval(() => {
-    const dpr = window.devicePixelRatio || 1
-    const width = canvas.clientWidth
-    const height = canvas.clientHeight
-    if (width && height && (canvas.width !== width * dpr || canvas.height !== height * dpr)) {
-      canvas.width = width * dpr
-      canvas.height = height * dpr
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+  window.Giraffepath.syntaxHighlight = async ($code_block) => {
+    try {
+      const {codeToHtml, bundledLanguages} = await import("https://esm.sh/shiki@1.0.0")
+      const ext = $code_block.dataset.ext
+      const mime = $code_block.dataset.mime.replace(/x-/, "");
+      const lang = mime in bundledLanguages ? mime : ext in bundledLanguages ? ext : "plaintext"
+      const theme = "tokyo-night"
+      const $pre = $code_block.closest("pre") || $code_block
+      $pre.outerHTML = await codeToHtml($code_block.innerText, {lang, theme})
+    } catch (err) {
+      console.error($code_block, err)
     }
+  }
 
-    analyser.getByteFrequencyData(dataArray)
-    ctx.clearRect(0, 0, width, height)
+  window.Giraffepath.audioVisualizer = ($audio) => {
+    const fps = 24
+    const context = new AudioContext()
+    const src = context.createMediaElementSource($audio)
+    const analyser = context.createAnalyser()
 
-    const barWidth = (width / bufferLength) * 2.5
-    let x = 0
-    for (let i = 0; i < bufferLength; i++) {
-      const barHeight = dataArray[i]
-      const r = barHeight + (25 * (i / bufferLength))
-      const g = 250 * (i / bufferLength)
-      const b = 50
+    src.connect(analyser)
+    analyser.connect(context.destination)
+    analyser.fftSize = 256
 
-      ctx.fillStyle = "rgb(" + r + "," + g + "," + b + ")"
-      ctx.fillRect(x, height - barHeight, barWidth, barHeight)
-      x += barWidth + 1
-    }
-  }, 1000 / fps)
-}
+    const canvas = $audio.parentNode.querySelector("canvas")
+    const ctx = canvas.getContext("2d")
+    const bufferLength = analyser.frequencyBinCount
+    const dataArray = new Uint8Array(bufferLength)
+
+    return setInterval(() => {
+      const dpr = window.devicePixelRatio || 1
+      const width = canvas.clientWidth
+      const height = canvas.clientHeight
+      if (width && height && (canvas.width !== width * dpr || canvas.height !== height * dpr)) {
+        canvas.width = width * dpr
+        canvas.height = height * dpr
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+      }
+
+      analyser.getByteFrequencyData(dataArray)
+      ctx.clearRect(0, 0, width, height)
+
+      const barWidth = (width / bufferLength) * 2.5
+      let x = 0
+      for (let i = 0; i < bufferLength; i++) {
+        const barHeight = dataArray[i]
+        const r = barHeight + (25 * (i / bufferLength))
+        const g = 250 * (i / bufferLength)
+        const b = 50
+
+        ctx.fillStyle = "rgb(" + r + "," + g + "," + b + ")"
+        ctx.fillRect(x, height - barHeight, barWidth, barHeight)
+        x += barWidth + 1
+      }
+    }, 1000 / fps)
+  }
 </script>
 
 <style nonce="{{ ctx.nonce }}">
-body:has(main.blob-page) {
-  nav {
-    background-color: var(--pico-background-color);
-    position: fixed;
-    top: 0;
-    left: 0;
-    right: 0;
-    transition: all 0.75s;
-  }
+  body:has(main.blob-page) {
+    nav {
+      background-color: var(--pico-background-color);
+      position: fixed;
+      top: 0;
+      left: 0;
+      right: 0;
+      transition: all 0.75s;
+    }
 
-  nav.hide {
-    opacity: 0;
-    transform translateY(-100%);
-    pointer-events: none;
-  }
-}
-
-main.blob-page {
-  padding-block: var(--nav-height) 0;
-
-  &:has(.media-wrapper, embed) {
-    height: 100vh;
-    height: -webkit-fill-available;
-    height: 100dvh;
-    display: flex;
-  }
-
-  .media-wrapper {
-    max-width: 100%;
-    max-height: 100%;
-    overflow: auto;
-    position: relative;
-    display: flex;
-    flex: 1;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-  }
-
-  label.media-wrapper {
-    cursor: zoom-in;
-
-    &:has(input:checked) {
-      cursor: zoom-out;
+    nav.hide {
+      opacity: 0;
+      transform translateY(-100%);
+      pointer-events: none;
     }
   }
 
-  canvas {
-    height: 40%;
-    width: 100%;
-    position: absolute;
-    bottom: 0;
-    left: 0;
-    z-index: -1;
-  }
+  main.blob-page {
+    padding-block: var(--nav-height) 0;
 
-  img {
-    max-width: calc(100% - 3rem);
-    max-height: calc(100% - 1rem);
-    display: block;
-  }
+    &:has(.media-wrapper, embed) {
+      height: 100vh;
+      height: -webkit-fill-available;
+      height: 100dvh;
+      display: flex;
+    }
 
-  input:checked + img {
-    max-width: none;
-    max-height: none;
-    width: auto;
-    height: auto;
-  }
+    .media-wrapper {
+      max-width: 100%;
+      max-height: 100%;
+      overflow: auto;
+      position: relative;
+      display: flex;
+      flex: 1;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+    }
 
-  audio {
-    width: min(50rem, 100%);
-  }
+    label.media-wrapper {
+      cursor: zoom-in;
 
-  embed,
-  video {
-    height: 100%;
-    width: 100%;
-  }
+      &:has(input:checked) {
+        cursor: zoom-out;
+      }
+    }
 
-  pre {
-    padding-bottom: var(--pico-spacing);
-    margin: 0;
-    min-height: 100%;
+    canvas {
+      height: 40%;
+      width: 100%;
+      position: absolute;
+      bottom: 0;
+      left: 0;
+      z-index: -1;
+    }
+
+    img {
+      max-width: calc(100% - 3rem);
+      max-height: calc(100% - 1rem);
+      display: block;
+    }
+
+    input:checked+img {
+      max-width: none;
+      max-height: none;
+      width: auto;
+      height: auto;
+    }
+
+    audio {
+      width: min(50rem, 100%);
+    }
+
+    embed,
+    video {
+      height: 100%;
+      width: 100%;
+    }
+
+    pre {
+      padding-bottom: var(--pico-spacing);
+      margin: 0;
+      min-height: 100%;
+    }
   }
-}
 </style>
 {% endblock %}

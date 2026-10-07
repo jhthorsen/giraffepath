@@ -1,164 +1,219 @@
 <!DOCTYPE html>
 <html lang="en">
+
 <head>
   <title>{% block title %}Index{% endblock %} - Giraffepath</title>
   {% if ctx.csr == false %}
-    <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <meta name="nonce" content="{{ ctx.nonce }}">
-    <meta name="ssr-headers" content="'x-nonce':'{{ ctx.nonce }}'">
-    <meta http-equiv="Content-Security-Policy" content="script-src 'self' 'unsafe-eval' 'nonce-{{ ctx.nonce }}'">
-    <script nonce="{{ ctx.nonce }}">
-      window.Giraffepath = window.Giraffepath || {
-        notification: (message) => {
-          return `<div class="notification" data-init="@debounce(@destroy(el), 3000)" data-swap="append:#notifications">${message}</div>`
-        },
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="nonce" content="{{ ctx.nonce }}">
+  <meta name="fetch-headers" content="'x-nonce':'{{ ctx.nonce }}'">
+  <meta http-equiv="Content-Security-Policy" content="script-src 'self' 'unsafe-eval' 'nonce-{{ ctx.nonce }}'">
+  <script nonce="{{ ctx.nonce }}">
+    window.Giraffepath = window.Giraffepath || {
+      notification: (message) => {
+        return `<div class="notification" on:load="setTimeout(() => el.destroy(), 3000)" data-swap="append:#notifications">${message}</div>`
+      },
+    }
+  </script>
+
+  <link rel="stylesheet" href="/static/pico@2.css">
+  <style>
+    :root {
+      --form-element-spacing-vertical-small: 0.2rem;
+      --form-element-spacing-horizontal-small: 0.4rem;
+      --pico-font-size: 16px;
+      --nav-height: 4rem;
+    }
+
+    main>article {
+      background-color: transparent;
+      border-color: transparent;
+
+      &>header.no-margin {
+        margin-bottom: 0;
       }
-    </script>
+    }
 
-    <link rel="stylesheet" href="/static/pico@2.css">
-    <style>
-      :root {
-        --form-element-spacing-vertical-small: 0.2rem;
-        --form-element-spacing-horizontal-small: 0.4rem;
-        --pico-font-size: 16px;
-        --nav-height: 4rem;
+    article {
+
+      footer,
+      header {
+        padding: var(--pico-block-spacing-vertical) var(--pico-block-spacing-horizontal);
       }
+    }
 
-      main > article {
-        background-color: transparent;
-        border-color: transparent;
-
-        & > header.no-margin {
-          margin-bottom: 0;
-        }
-      }
-
-      article {
-        footer,
-        header {
-          padding: var(--pico-block-spacing-vertical) var(--pico-block-spacing-horizontal);
-        }
-      }
-
-      dialog {
-        > article {
-          border-radius: 1rem;
-        }
-
-        header button[rel="prev"] {
-          position: relative;
-          top: 0.4em;
-        }
+    dialog {
+      >article {
+        border-radius: 1rem;
       }
 
-      td {
-        background: transparent;
-
-        > button,
-        > input:not([type=checkbox], [type=radio]),
-        > select,
-        > textarea {
-          --pico-border-width: 1px;
-          --pico-form-element-spacing-vertical: var(--form-element-spacing-vertical-small);
-          --pico-form-element-spacing-horizontal: var(--form-element-spacing-horizontal-small);
-          margin: -0.1rem calc(var(--form-element-spacing-horizontal-small) * -1);
-        }
-
-        > input:is([type=checkbox], [type=radio]) {
-          margin-inline-end: 0;
-        }
-      }
-
-      td {
-        button,
-        details,
-        fieldset[role="group"],
-        fieldset {
-          margin-bottom: 0;
-        }
-      }
-
-      details.dropdown {
-        [role="group"] button,
-        button,
-        input:not([type=checkbox], [type=radio]),
-        select {
-          --pico-border-width: 1px;
-          --pico-form-element-spacing-vertical: var(--form-element-spacing-vertical-small);
-          --pico-form-element-spacing-horizontal: var(--form-element-spacing-horizontal-small);
-        }
-      }
-
-      details.dropdown.simple {
-        width: fit-content;
-
-        > summary {
-          --pico-form-element-spacing-vertical: 0.3em;
-          --pico-form-element-spacing-horizontal: 0.5em;
-          margin-block: calc(var(--pico-form-element-spacing-vertical) * -0.5);
-
-          &::after {
-            display: none;
-          }
-        }
-      }
-
-      button.icon-chevron::after {
-        content: "";
-        background: var(--pico-icon-chevron);
-        background-size: 100% 100%;
-        width: 100%;
-        height: 100%;
-        display: block;
-        transform: rotate(-90deg);
-        position: absolute;
-        left: 0;
-        top: 0;
-      }
-
-      #breadcrumbs {
-        li {
-          --pico-nav-element-spacing-horizontal: 0.2em;
-        }
-      }
-
-      .icon-chevron {
-        width: 1.5rem !important;
+      header button[rel="prev"] {
         position: relative;
+        top: 0.4em;
+      }
+    }
+
+    td {
+      background: transparent;
+
+      >button,
+      >input:not([type=checkbox], [type=radio]),
+      >select,
+      >textarea {
+        --pico-border-width: 1px;
+        --pico-form-element-spacing-vertical: var(--form-element-spacing-vertical-small);
+        --pico-form-element-spacing-horizontal: var(--form-element-spacing-horizontal-small);
+        margin: -0.1rem calc(var(--form-element-spacing-horizontal-small) * -1);
       }
 
-      .offscreen {
-        height: 1px;
-        width: 1px;
-        position: absolute;
-        left: -1000px;
-        top: -1000px;
-        pointer-events: none;
+      >input:is([type=checkbox], [type=radio]) {
+        margin-inline-end: 0;
+      }
+    }
+
+    td {
+
+      button,
+      details,
+      fieldset[role="group"],
+      fieldset,
+      [type="button"],
+      [type="submit"] {
+        margin-bottom: 0;
+      }
+    }
+
+    details.dropdown {
+
+      [role="group"] button,
+      button,
+      input:not([type=checkbox], [type=radio]),
+      select {
+        --pico-border-width: 1px;
+        --pico-form-element-spacing-vertical: var(--form-element-spacing-vertical-small);
+        --pico-form-element-spacing-horizontal: var(--form-element-spacing-horizontal-small);
+      }
+    }
+
+    details.dropdown.simple {
+      width: fit-content;
+
+      >summary {
+        --pico-form-element-spacing-vertical: 0.3em;
+        --pico-form-element-spacing-horizontal: 0.5em;
+        margin-block: calc(var(--pico-form-element-spacing-vertical) * -0.5);
+
+        &::after {
+          display: none;
+        }
+      }
+    }
+
+    button.icon-chevron::after {
+      content: "";
+      background: var(--pico-icon-chevron);
+      background-size: 100% 100%;
+      width: 100%;
+      height: 100%;
+      display: block;
+      transform: rotate(-90deg);
+      position: absolute;
+      left: 0;
+      top: 0;
+    }
+
+    ul[popover] {
+      background-color: var(--pico-dropdown-background-color);
+      color: var(--pico-dropdown-color);
+      border-radius: var(--pico-border-radius);
+      border: var(--pico-border-width) solid var(--pico-dropdown-border-color);
+      box-shadow: var(--pico-box-shadow);
+      margin: 0;
+      padding: 0;
+      margin-top: var(--pico-outline-width);
+      transform: scaleY(1);
+      transition: opacity var(--pico-transition), transform 0s ease-in-out 0s;
+      opacity: 1;
+      white-space: nowrap;
+
+      @supports(position-area: end) {
+        position-area: end span-end;
+        position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
+      }
+
+      li {
+        margin: 0;
+        list-style: none;
+      }
+
+      a,
+      button {
+        display: block;
+        width: 100%;
+        padding: calc(var(--pico-form-element-spacing-vertical) * .5) var(--pico-form-element-spacing-horizontal);
         overflow: hidden;
+        border: 0;
+        border-radius: 0;
+        background: transparent;
+        color: var(--pico-dropdown-color);
+        font: inherit;
+        text-align: left;
+        text-decoration: none;
+        text-overflow: ellipsis;
       }
 
-      .nowrap {
-        white-space: nowrap;
+      a:hover,
+      button:hover {
+        background-color: var(--pico-dropdown-hover-background-color);
       }
-    </style>
+    }
+
+    #breadcrumbs {
+      li {
+        --pico-nav-element-spacing-horizontal: 0.2em;
+      }
+    }
+
+    .icon-chevron {
+      width: 1.5rem !important;
+      position: relative;
+    }
+
+    .offscreen {
+      height: 1px;
+      width: 1px;
+      position: absolute;
+      left: -1000px;
+      top: -1000px;
+      pointer-events: none;
+      overflow: hidden;
+    }
+
+    .nowrap {
+      white-space: nowrap;
+    }
+  </style>
   {% endif %}
 </head>
+
 <body>
   <nav class="container-fluid">
     <ul id="breadcrumbs">
       <li><a href="/">{{ username }}</a> <span class="slash">/</span></li>
       {% for breadcrumb in breadcrumbs | defined_or([]) %}
-        {% if loop.last %}
-        <li><a href="/{{ username }}/{{ last_breadcrumb_action | defined_or("browse") }}/{{ breadcrumb.rel_path }}">{{ breadcrumb.name }}</a></li>
-        {% else %}
-          <li><a href="/{{ username }}/browse/{{ breadcrumb.rel_path }}">{{ breadcrumb.name }}</a> <span class="slash">/</span></li>
-        {% endif %}
+      {% if loop.last %}
+      <li><a href="/{{ username }}/{{ last_breadcrumb_action | defined_or(" browse") }}/{{ breadcrumb.rel_path }}">{{
+          breadcrumb.name }}</a></li>
+      {% else %}
+      <li><a href="/{{ username }}/browse/{{ breadcrumb.rel_path }}">{{ breadcrumb.name }}</a> <span
+          class="slash">/</span></li>
+      {% endif %}
       {% endfor %}
     </ul>
     <ul>
       {% block nav_items %}
-        <li><a href="/">Giraffepath</a></li>
+      <li><a href="/">Giraffepath</a></li>
       {% endblock %}
     </ul>
   </nav>
@@ -167,9 +222,10 @@
   <dialog id="dialog"></dialog>
 
   {% if ctx.csr == false %}
-    <script nonce="{{ ctx.nonce }}" src="/static/idiomorph@0.7.4.js"></script>
-    <script nonce="{{ ctx.nonce }}" src="/static/ssr@c3ed8cb.js"></script>
+  <script nonce="{{ ctx.nonce }}" src="/static/idiomorph@0.7.4.js"></script>
+  <script nonce="{{ ctx.nonce }}" src="/static/batsignal@fbd3655.js"></script>
   {% endif %}
   {% block extra_scripts %}{% endblock %}
 </body>
+
 </html>

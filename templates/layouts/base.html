@@ -23,6 +23,15 @@
       --nav-height: 4rem;
     }
 
+    :root:not([data-theme=dark]),
+    :root:not([data-theme]),
+    [data-theme=light],
+    [data-theme=dark] {
+      --pico-dropdown-background-color: color-mix(in srgb, var(--pico-background-color) 92%, var(--pico-contrast) 8%);
+      --pico-dropdown-border-color: color-mix(in srgb, var(--pico-background-color) 75%, var(--pico-color) 25%);
+      --pico-dropdown-box-shadow: 0 0.25rem 2rem rgb(0 0 0 / 25%);
+    }
+
     main>article {
       background-color: transparent;
       border-color: transparent;
@@ -51,6 +60,7 @@
       }
     }
 
+    th,
     td {
       background: transparent;
 
@@ -71,6 +81,7 @@
 
     td {
 
+      form,
       button,
       details,
       fieldset[role="group"],
@@ -78,6 +89,16 @@
       [type="button"],
       [type="submit"] {
         margin-bottom: 0;
+      }
+    }
+
+    nav {
+
+      button,
+      [type="button"],
+      [type="submit"] {
+        margin-bottom: 0;
+        padding: calc(var(--pico-nav-link-spacing-vertical) - var(--pico-border-width) * 2) var(--pico-nav-link-spacing-horizontal);
       }
     }
 
@@ -105,6 +126,12 @@
           display: none;
         }
       }
+    }
+
+    button.link {
+      background: transparent;
+      padding: 0 !important;
+      border: 0;
     }
 
     button.icon-chevron::after {
@@ -196,11 +223,11 @@
     }
 
     .icon {
+      font-family: "Nerd Font Symbols";
+      color: inherit;
+      text-align: center;
       display: inline-block;
       width: 1.5em;
-      font-family: "Nerd Font Symbols";
-      color: hsl(215 16% 58%);
-      text-align: center;
 
       &::before {
         font-family: var(--pico-font-family);

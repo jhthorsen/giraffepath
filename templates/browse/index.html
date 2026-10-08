@@ -5,133 +5,242 @@
 {% endblock %}
 
 {% block content %}
-<main class="browser-page container-fluid">
+<main class="browser-page container-fluid" aria-labelledby="browser-page-title">
   <header class="offscreen">
-    <h1>Browse {{ username }}'s files in {{ rel_dir }}</h1>
+    <h1 id="browser-page-title">Browse {{ username }}'s files in {{ rel_dir }}</h1>
   </header>
 
   <table class="browser-page-files">
+    <caption class="offscreen">Files in {{ rel_dir }}</caption>
     <thead>
       <tr>
-        <th>&nbsp;</th>
-        <th>Name</th>
-        <th>Size</th>
-        <th>&nbsp;</th>
-        <th>Changed</th>
+        <th scope="col" class="action-select" aria-label="Select"></th>
+        <th scope="col" class="name">Name</th>
+        <th scope="col" class="size">Size</th>
+        <th scope="col" class="action-rename"><abbr data-tooltip="Rename">R</abbr></th>
+        <th scope="col" class="action-copy"><abbr data-tooltip="Copy">C</abbr></th>
+        <th scope="col" class="action-paste"><abbr data-tooltip="Nothing to paste"
+            on:load="updateBrowserPasteTooltip()">P</abbr></th>
+        <th scope="col" class="action-download"><abbr data-tooltip="Download">D</abbr></th>
+        <th scope="col" class="action-trash"><abbr data-tooltip="Move to trash">X</abbr></th>
+        <th scope="col" class="time">Changed</th>
       </tr>
     </thead>
     <tbody>
       {% for file in files %}
-      <tr data-name="{{ file.name }}">
-        <td>
-          <input role="toggle" type="checkbox" name="id[]" value="{{ file.rel_path }}">
+      <tr data-rel-path="{{ file.rel_path }}">
+        <td class="action-select">
+          <input type="checkbox" name="id[]" value="{{ file.rel_path }}" aria-label="Select {{ file.name }}">
         </td>
-        <td>
+        <td class="name">
+          <form action="/{{ username | urlencode }}/actions/move_to/{{ rel_dir | urlencode }}" method="post" hidden>
+            <input type="hidden" name="id[]" value="{{ file.name }}">
+            <input type="text" name="name[]" value="{{ file.name }}" aria-label="New name for {{ file.name }}"
+              autocomplete="off" required on:load on:blur="toggleBrowserRename(el.closest('tr'), false)"
+              on:keydown="if (evt.key === 'Escape') { evt.preventDefault(); abortBrowserRename(el.closest('tr')) }">
+          </form>
+          <a href="/{{ username | urlencode }}/{% if file.is_dir %}browse{% else %}blob{% endif %}/{{ file.rel_path | urlencode }}"
+            class="action-{% if file.is_dir %}browse{% else %}blob{% endif %}" title="{{ file.name }}">
+            {{ macros::file_icon(file.is_dir, file.extension().unwrap_or_default().to_ascii_lowercase()) }} {{ file.name
+            }}</a>
+        </td>
+        <td class="size">{{ file.size_human() }}</td>
+        <td class="action-rename">
+          <button type="button" aria-label="Rename {{ file.name }}" on:load on:mousedown="evt.preventDefault()"
+            on:click="toggleBrowserRename(el.closest('tr'))"><span class="icon"
+              aria-hidden="true">&#xf044;</span></button>
+        </td>
+        <td class="action-copy">
+          <button type="button" aria-label="Copy {{ file.name }}" on:load on:click="copyBrowserFile(el)"><span
+              class="icon" aria-hidden="true">&#xf0c5;</span></button>
+        </td>
+        <td class="action-paste">
           {% if file.is_dir %}
-          <a href="/{{ username }}/browse/{{ file.rel_path }}" class="action-browse" title="{{ file.name }}">
-            {{ macros::file_icon(file.is_dir, file.extension().unwrap_or_default().to_ascii_lowercase()) }} {{ file.name }}</a>
+          <span class="placeholder">&mdash;</span>
+          <form action="/{{ username | urlencode }}/actions/copy/{{ rel_dir | urlencode }}" method="post" hidden
+            on:load="initBrowserPaste(el)" on:submit="sessionStorage.removeItem('giraffepath:copy')">
+            <input type="hidden" name="id[]">
+            <input type="hidden" name="name[]" value="{{ file.rel_path }}">
+            <button type="submit" aria-label="Paste into {{ file.name }}"><span class="icon"
+                aria-hidden="true">&#xf0ea;</span></button>
+          </form>
           {% else %}
-          <a href="/{{ username }}/blob/{{ file.rel_path }}" class="action-blob" title="{{ file.name }}">
-            {{ macros::file_icon(file.is_dir, file.extension().unwrap_or_default().to_ascii_lowercase()) }} {{ file.name }}</a>
+          <span class="placeholder">&mdash;</span>
           {% endif %}
         </td>
-        <td>{{ file.size_human() }}</td>
-        <td>
-          <details class="dropdown simple" aria-label="More actions">
-            <summary data-init on:click="Giraffepath.showBrowserDropdown(el, evt)">⋮</summary>
-          </details>
+        <td class="action-download">
+          {% if !file.is_dir %}
+          <a href="/{{ username | urlencode }}/raw/{{ file.rel_path | urlencode }}?dl=true" download
+            aria-label="Download {{ file.name }}"><span class="icon" aria-hidden="true">&#xf019;</span></a>
+          {% else %}
+          <span class="placeholder">&mdash;</span>
+          {% endif %}
         </td>
-        <td>{{ file.mtime_human() }}</td>
+        <td class="action-trash">
+          <form action="/{{ username | urlencode }}/actions/trash/{{ rel_dir | urlencode }}" method="post" on:load
+            data-confirm="Move {{ file.name }} to the trash?"
+            on:submit="if (!confirm(el.dataset.confirm)) evt.preventDefault()">
+            <input type="hidden" name="id[]" value="{{ file.name }}">
+            <input type="hidden" name="name[]" value="{{ file.name }}">
+            <button type="submit" aria-label="Move {{ file.name }} to trash"><span class="icon"
+                aria-hidden="true">&#xf014;</span></button>
+          </form>
+        </td>
+        <td class="time">{{ file.mtime_human() }}</td>
       </tr>
       {% endfor %}
+      {% if files.is_empty() %}
+      <tr>
+        <td colspan="9">This directory is empty.</td>
+      </tr>
+      {% endif %}
     </tbody>
   </table>
-  <ul id="browser_file_dropdown" hidden>
-    <li>
-      <form action="/{{ username }}/action/{{ rel_dir }}" method="post" data-history="none">
-        <fieldset role="group">
-          <input type="text" name="name[]" autocomplete="none" required>
-          <button type="submit" name="action" value="move_to" class="icon-chevron" aria-label="Rename file"
-            title="Rename file"><span class="offscreen">Rename</span></button>
-        </fieldset>
-        <input type="hidden" name="id[]">
-      </form>
-    </li>
-    <li>
-      <form action="/{{ username }}/action/{{ rel_dir }}" method="post" data-history="none">
-        <fieldset role="group">
-          <input type="hidden" name="name[]" autocomplete="none" required>
-          <button type="submit" name="action" value="trash" class="outline secondary" aria-label="Move file to Trash"
-            title="Move file to Trash">Trash</button>
-        </fieldset>
-        <input type="hidden" name="id[]">
-      </form>
-    </li>
-  </ul>
 </main>
 
 <script nonce="{{ ctx.nonce }}">
-  Giraffepath.showBrowserDropdown = (el, evt) => {
-    const $ul = document.getElementById('browser_file_dropdown')
-    $ul.setAttribute('hidden', 'hidden')
+  function initBrowserPaste($form) {
+    const source = sessionStorage.getItem('giraffepath:copy')
+    const $placeholder = $form.previousElementSibling
+    if (source) {
+      $($form, '[name="id[]"]').value = source
+      $form.hidden = false
+      $placeholder.hidden = true
+    }
+    updateBrowserPasteTooltip(source)
+  }
 
-    const name = el.closest('tr').dataset.name
-    for (const $i of $ul.querySelectorAll('[name="id[]"]')) $i.value = name
-    for (const $i of $ul.querySelectorAll('[name="name[]"]')) $i.value = $i.placeholder = name
+  function updateBrowserPasteTooltip(source = sessionStorage.getItem('giraffepath:copy')) {
+    const $tooltip = document.querySelector('.action-paste abbr')
+    if ($tooltip) $tooltip.dataset.tooltip = source
+      ? `Paste ${source.split('/').pop()}`
+      : 'Nothing to paste'
+  }
 
-    el.closest('details').appendChild($ul)
-    $ul.removeAttribute('hidden')
+  function copyBrowserFile($button) {
+    const source = $button.closest('tr').dataset.relPath
+    sessionStorage.setItem('giraffepath:copy', source)
+    updateBrowserPasteTooltip(source)
+    clearTimeout($button.copyFeedback)
+    $button.querySelector('.icon').textContent = '\uf00c'
+    $button.dataset.tooltip = 'Copied'
+    $button.copyFeedback = setTimeout(() => {
+      $button.querySelector('.icon').textContent = '\uf0c5'
+      delete $button.dataset.tooltip
+    }, 1500)
+  }
+
+  function abortBrowserRename($tr) {
+    const $form = $($tr, 'td.name form')
+    const $input = $($form, 'input[name="name[]"]')
+    $form.hidden = true
+    $input.value = $input.defaultValue
+    $($tr, 'td.name a').hidden = false
+    $($tr, 'td.action-rename .icon').textContent = '\uf044'
+    $($tr, 'td.action-rename button').focus()
+  }
+
+  function toggleBrowserRename($tr, edit) {
+    const $form = $($tr, 'td.name form')
+    if (edit == undefined) edit = $form.hidden
+
+    const $input = $($form, 'input[name="name[]"]')
+    if ($input.readOnly) return
+
+    const val = $input.value.trim()
+    if (edit == false && val.length > 0 && val !== $input.defaultValue) {
+      $input.form.requestSubmit()
+      $input.readOnly = true
+    } else if (edit == false) {
+      abortBrowserRename($tr)
+    } else {
+      // Show the rename form and hide the link
+      $($tr, 'td.name a').hidden = true
+      $form.hidden = false
+      $input.value = $input.defaultValue
+      $input.focus()
+      $input.select()
+      $($tr, 'td.action-rename .icon').textContent = '\uf00c'
+    }
   }
 </script>
 
 <style nonce="{{ ctx.nonce }}">
-  .browser-page {
+  .browser-page-files {
 
     a,
     a:hover {
       --pico-text-decoration: none;
     }
 
-    table {
+    th,
+    td {
+      padding: calc(var(--pico-spacing) / 2) calc(var(--pico-spacing) / 3);
+    }
 
-      th,
-      td {
-        padding: calc(var(--pico-spacing) / 2) calc(var(--pico-spacing) / 3);
-      }
+    form {
+      margin: 0;
+    }
 
-      td {
-        white-space: nowrap;
-      }
-
-      td:nth-child(1) {
-        width: 1em;
-      }
-
-      td:nth-child(2) {
-        width: 100%;
-      }
-
-      td:nth-child(3),
-      td:nth-child(4) {
-        text-align: right;
-      }
+    .name {
+      white-space: nowrap;
+      width: 100%;
 
       a {
         display: block;
         overflow: hidden;
         text-overflow: ellipsis;
+        max-width: 100%;
+        height: 1.5;
+      }
+
+      input {
+        width: 100%;
+        margin-inline: 0;
+        margin-block: calc(var(--pico-form-element-spacing-vertical) * -1) !important;
+      }
+    }
+
+    .size {
+      text-align: right;
+      white-space: nowrap;
+    }
+
+    .time {
+      white-space: nowrap;
+    }
+
+    :is(.action-select, .action-rename, .action-copy, .action-download, .action-paste, .action-trash) {
+      box-sizing: border-box;
+      text-align: center;
+      width: 2rem;
+      min-width: 2rem;
+      max-width: 2rem;
+      padding-inline: 0.15rem;
+      white-space: nowrap;
+
+      a,
+      button {
+        margin: 0;
+        padding: 0;
+        border: 0;
+        background: transparent;
       }
 
     }
 
-    #browser_file_dropdown {
-      right: 0;
-      left: auto;
-
-      fieldset {
-        min-width: 200px;
-      }
+    .action-trash .icon {
+      color: var(--pico-del-color);
     }
+
+    .action-rename .icon {
+      color: var(--pico-primary);
+    }
+
+    .action-copy .icon {
+      color: var(--pico-secondary);
+    }
+
   }
 </style>
 {% endblock %}

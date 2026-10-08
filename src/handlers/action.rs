@@ -13,14 +13,13 @@ pub enum ActionFormAction {
 
 #[derive(Deserialize)]
 pub struct ActionForm {
-    action: ActionFormAction,
     id: Vec<String>,
     name: Vec<String>,
 }
 
 pub async fn action(
     State(app): State<AppState>,
-    Path((_, rel_dir)): Path<(String, String)>,
+    Path((_, action, rel_dir)): Path<(String, ActionFormAction, String)>,
     ctx: RequestContext,
     session: Session,
     url: OriginalUri,
@@ -36,7 +35,7 @@ pub async fn action(
 
     let ssh = app.ssh_connection_pool.open(&username, "web").await?;
     let rel_path = PathBuf::from(&rel_dir);
-    match form.action {
+    match action {
         ActionFormAction::Copy => {
             for (id, name) in form.id.iter().zip(&form.name) {
                 ssh.copy_to(&PathBuf::from(id), &PathBuf::from(name))
@@ -71,15 +70,15 @@ pub async fn action(
 
 pub async fn action_from_root(
     state: State<AppState>,
-    Path(username): Path<String>,
+    Path((username, action_type)): Path<(String, ActionFormAction)>,
     ctx: RequestContext,
     session: Session,
     url: OriginalUri,
     form: QsForm<ActionForm>,
 ) -> HttpResult {
-    action(
+    self::action(
         state,
-        Path((username, String::new())),
+        Path((username, action_type, String::new())),
         ctx,
         session,
         url,

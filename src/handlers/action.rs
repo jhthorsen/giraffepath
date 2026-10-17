@@ -14,6 +14,7 @@ pub enum ActionFormAction {
 #[derive(Deserialize)]
 pub struct ActionForm {
     id: Vec<String>,
+    #[serde(default)]
     name: Vec<String>,
 }
 
@@ -29,7 +30,7 @@ pub async fn action(
         return login(&url);
     };
 
-    if form.id.len() != form.name.len() {
+    if !matches!(&action, ActionFormAction::Trash) && form.id.len() != form.name.len() {
         return Err(err(StatusCode::BAD_REQUEST, "Mismatch between id and name"));
     }
 
@@ -59,8 +60,12 @@ pub async fn action(
             }
         }
         ActionFormAction::Trash => {
-            for (_, name) in form.id.iter().zip(&form.name) {
-                ssh.send_to_trash(&rel_path.join(name)).await?;
+            for id in &form.id {
+                let path = PathBuf::from(id);
+                if path.parent() != Some(rel_path.as_path()) {
+                    return Err(err(StatusCode::BAD_REQUEST, "Trash path is outside the current directory"));
+                }
+                ssh.send_to_trash(&path).await?;
             }
         }
     };

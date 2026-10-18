@@ -1,31 +1,35 @@
 {% extends "layouts/base.html" %}
 {% import "partials/file_icon.html" as macros %}
-{% macro browser_action_button(name) %}
+{% macro browser_action_button(name, shortcut) %}
 <button type="button" disabled class="link browser-action-{{ name }}" aria-label="{{ name | capitalize }} 0 files"
   data-tooltip-clicked="Marked" data-placement="bottom" on:load on:focus="tooltipClicked(el, false)"
-  on:mouseover="tooltipClicked(el, false)" on:click="tooltipClicked(el);browserSelection.mark('{{ name }}')"><span
-    class="icon" aria-hidden="true">{% if name == "move" %}&#xf0c4;{% else %}&#xf0c5;{% endif %}</span></button>
+  on:mouseover="tooltipClicked(el, false)" on:click="tooltipClicked(el);browserSelection.mark('{{ name }}')" {% if
+  shortcut !="" %}data-kbd="{{ shortcut }}:browserAction{{ name | capitalize }}" {% endif %}><span class="icon"
+    aria-hidden="true">{% if name ==
+    "move" %}&#xf0c4;{% else %}&#xf0c5;{% endif %}</span></button>
 {% endmacro %}
 
 {% block nav_items %}
-<li>{{ browser_action_button("copy") }}</li>
-<li>{{ browser_action_button("move") }}</li>
+<li>{{ browser_action_button("copy", "c") }}</li>
+<li>{{ browser_action_button("move", "m") }}</li>
 <li>
   <form id="browser_paste_form" action="/{{ username | urlencode }}/actions/copy/{{ rel_dir | urlencode }}"
     method="post" data-target="{{ rel_dir }}"
     data-copy-action="/{{ username | urlencode }}/actions/copy/{{ rel_dir | urlencode }}"
     data-move-action="/{{ username | urlencode }}/actions/move_to/{{ rel_dir | urlencode }}" on:load
     on:submit="browserSelection.clear()">
-    <button type="submit" disabled class="link browser-action-paste" aria-label="Paste 0 files here"
-      data-placement="bottom"><span class="icon" aria-hidden="true">&#xf0ea;</span></button>
+    <button type="submit" disabled class="link browser-action-paste" aria-label="Paste 0 files here" on:load
+      data-placement="bottom" data-kbd="p:browserActionPaste"><span class="icon"
+        aria-hidden="true">&#xf0ea;</span></button>
   </form>
 </li>
 <li>
   <form id="browser_trash_form" action="/{{ username | urlencode }}/actions/trash/{{ rel_dir | urlencode }}"
     method="post" on:load data-confirm="Are you sure you want to move {count} files to the trash?"
     data-confirm-count="tbody input[type=checkbox][name='id[]']:checked">
-    <button form="browser_trash_form" type="submit" disabled class="link browser-action-trash"
-      aria-label="Trash 0 files" data-placement="bottom"><span class="icon" aria-hidden="true">&#xf014;</span></button>
+    <button form="browser_trash_form" type="submit" disabled class="link browser-action-trash" on:load
+      aria-label="Trash 0 files" data-placement="bottom" data-kbd="meta+backspace,delete:browserActionTrash"><span
+        class="icon" aria-hidden="true">&#xf014;</span></button>
   </form>
 </li>
 <li><a href="/{{ username }}">Giraffepath</a></li>
@@ -37,7 +41,9 @@
     <h1 id="browser-page-title">Browse {{ username }}'s files in {{ rel_dir }}</h1>
   </header>
 
-  <table class="browser-page-files" on:load="onBrowserLoad()">
+  <table class="browser-page-files" on:load="onBrowserLoad(ctx)"
+    data-kbd="ArrowDown,j:browserFocusNext; ArrowUp,k:browserFocusPrevious; ArrowRight,l:browserOpen; x:browserToggleSelection; a:browserSelectAll; shift+a:browserClearSelection"
+    data-kbd-go-back="ArrowLeft,h">
     <caption class="offscreen">Files in {{ rel_dir }}</caption>
     <thead>
       <tr>
@@ -59,9 +65,8 @@
         <td class="action-select">
           <input type="checkbox" form="browser_trash_form" name="id[]" value="{{ file.rel_path }}"
             aria-label="Select {{ file.name }}" on:load
-            on:change="browserFilesAction.show(el, el.checked);renderBrowserForms()"
-            on:focus="browserFilesAction.show(el)" on:blur="browserFilesAction.hide()"
-            on:mouseover="browserFilesAction.show(el)" on:mouseout="browserFilesAction.hide()">
+            on:change="renderBrowserForms()"
+            on:click="if (evt.detail) browserFilesAction.show(el, el.checked)">
         </td>
         <td class="name">
           <form action="/{{ username | urlencode }}/actions/move_to/{{ rel_dir | urlencode }}" method="post"
@@ -78,7 +83,7 @@
         </td>
         <td class="action-rename">
           <button type="button" aria-label="Rename {{ file.name }}" on:load on:mousedown="evt.preventDefault()"
-            on:click="toggleBrowserRename(el.closest('tr'))"><span class="icon"
+            on:click="toggleBrowserRename(el.closest('tr'))" data-kbd="r:browserRename"><span class="icon"
               aria-hidden="true">&#xf044;</span></button>
         </td>
         <td class="size">{{ file.size_human() }}</td>
@@ -102,8 +107,8 @@
   <div id="browser_files_action" data-open="false" role="toolbar" aria-label="Actions" on:load
     on:focusin="browserFilesAction.show(el)" on:focusout="browserFilesAction.hide(el)"
     on:mouseover="browserFilesAction.show(el)" on:mouseout="browserFilesAction.hide(el)">
-    {{ browser_action_button("copy") }}
-    {{ browser_action_button("move") }}
+    {{ browser_action_button("copy", "") }}
+    {{ browser_action_button("move", "") }}
     <button form="browser_trash_form" type="submit" disabled class="link browser-action-trash"
       aria-label="Trash 0 files" data-placement="bottom"><span class="icon" aria-hidden="true">&#xf014;</span></button>
     <span class="count">0 files</span>
@@ -164,10 +169,85 @@
     },
   }
 
-  function onBrowserLoad() {
+  function onBrowserLoad({listen}) {
     browserSelection.load()
     $(`table input[type=checkbox]`, i => i.checked = false)
     renderBrowserForms()
+
+    const restorePosition = () => {
+      const stored = sessionStorage.getItem(`giraffepath:browserPosition:${location.pathname}`)
+      if (stored === null) return
+      const index = Number(stored)
+      if (!Number.isInteger(index) || index < 0) return
+      const row = $('tbody tr[data-rel-path]', i => i)[index]
+      if (!row) return
+      const link = $(row, 'td.name a')
+      link?.focus({preventScroll: true})
+      row.scrollIntoView({block: 'nearest'})
+    }
+
+    listen(window, 'pageshow', restorePosition)
+    listen(window, 'focusin', evt => {
+      const row = evt.target.closest?.('tr[data-rel-path]')
+      if (!row) return
+      const rows = $('tbody tr[data-rel-path]', i => i)
+      sessionStorage.setItem(`giraffepath:browserPosition:${location.pathname}`, rows.indexOf(row))
+    })
+    requestAnimationFrame(restorePosition)
+  }
+
+  function browserFocusPrevious(evt, el, ctx) {
+    browserFocusNext(evt, el, ctx, -1)
+  }
+
+  function browserFocusNext(evt, el, ctx, direction = 1) {
+    const rows = $('tbody tr[data-rel-path]', i => i)
+    const row = evt.target.closest('tr[data-rel-path]')
+    if (!rows.length) return
+    const index = row ? rows.indexOf(row) : (direction < 0 ? rows.length : -1)
+    const next = rows[Math.max(0, Math.min(rows.length - 1, index + direction))]
+    const link = next && $(next, 'td.name a')
+    if (!link) return
+    evt.preventDefault()
+    link.focus({preventScroll: true})
+    next.scrollIntoView({block: 'nearest'})
+  }
+
+  function browserOpen(evt) {
+    const row = evt.target.closest('tr[data-rel-path]')
+    return row && [evt.preventDefault(), $(row, 'td.name a')?.click()]
+  }
+
+  function browserToggleSelection(evt) {
+    const row = evt.target.closest('tr[data-rel-path]')
+    const checkbox = row && $(row, 'input[type="checkbox"][name="id[]"]')
+    if (!checkbox) return
+    evt.preventDefault()
+    checkbox.checked = !checkbox.checked
+    checkbox.dispatchEvent(new Event('change', {bubbles: true}))
+  }
+
+  function browserSelectAll(evt) {
+    evt.preventDefault()
+    $('tbody input[type="checkbox"][name="id[]"]', i => i.checked = true)
+    renderBrowserForms()
+  }
+
+  function browserClearSelection(evt) {
+    evt.preventDefault()
+    $('tbody input[type="checkbox"][name="id[]"]', i => i.checked = false)
+    renderBrowserForms()
+  }
+
+  function browserActionCopy(evt, el) {evt.preventDefault(); el.click()}
+  function browserActionMove(evt, el) {evt.preventDefault(); el.click()}
+  function browserActionPaste(evt, el) {evt.preventDefault(); el.click()}
+  function browserActionTrash(evt, el) {evt.preventDefault(); el.click()}
+
+  function browserRename(evt, el) {
+    if (document.activeElement.closest('tr[data-rel-path]') !== el.closest('tr[data-rel-path]')) return
+    evt.preventDefault()
+    el.click()
   }
 
   function renderBrowserForms() {
@@ -253,6 +333,7 @@
     }
   }
 </script>
+{% include "partials/kbd_go_back.html" %}
 
 <script type="text/plain" data-batsignal-plugin="confirm-form">
 ({

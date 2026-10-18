@@ -44,7 +44,7 @@ A web-based file browser and WebDAV server over SSH/SFTP, with OIDC authenticati
 - [ ] File detail preview pane
 - [ ] Lazy-load file entries via SSE
 - [ ] Fuzzy file search
-- [ ] Keyboard shortcuts (j/k/h/l vim navigation)
+- [x] Keyboard shortcuts (j/k/h/l vim navigation)
 - [ ] Remember selected row when navigating back
 - [x] Multi-select with bulk delete and move
 - [ ] Bookmarks (GTK/Freedesktop `~/.config/gtk-3.0/bookmarks`)

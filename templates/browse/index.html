@@ -22,7 +22,8 @@
 </li>
 <li>
   <form id="browser_trash_form" action="/{{ username | urlencode }}/actions/trash/{{ rel_dir | urlencode }}"
-    method="post" on:load on:submit="onBrowserTrashSubmit(evt)">
+    method="post" on:load data-confirm="Are you sure you want to move {count} files to the trash?"
+    data-confirm-count="tbody input[type=checkbox][name='id[]']:checked">
     <button form="browser_trash_form" type="submit" disabled class="link browser-action-trash"
       aria-label="Trash 0 files" data-placement="bottom"><span class="icon" aria-hidden="true">&#xf014;</span></button>
   </form>
@@ -169,11 +170,6 @@
     renderBrowserForms()
   }
 
-  function onBrowserTrashSubmit(evt) {
-    const selected = browserSelection.selected().length
-    if (!confirm(`Are you sure you want to move ${selected} files to the trash?`)) evt.preventDefault()
-  }
-
   function renderBrowserForms() {
     const selected = browserSelection.selected().length
     $('.browser-action-copy, .browser-action-move, .browser-action-trash', i => {
@@ -256,6 +252,21 @@
       delete el.dataset.tooltipOriginal
     }
   }
+</script>
+
+<script type="text/plain" data-batsignal-plugin="confirm-form">
+({
+  init(el, ctx) {
+    if (el.tagName !== 'FORM' || !el.hasAttribute('data-confirm')) return
+
+    ctx.listen(el, 'submit', evt => {
+      const selector = el.dataset.confirmCount
+      const count = selector ? document.querySelectorAll(selector).length : 0
+      const message = el.dataset.confirm.replaceAll('{count}', count)
+      if (!window.confirm(message)) evt.preventDefault()
+    })
+  },
+})
 </script>
 
 <style nonce="{{ ctx.nonce }}">

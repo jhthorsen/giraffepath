@@ -66,7 +66,7 @@ pub(super) enum SshCommand {
 
 #[derive(Clone)]
 pub struct SshConnectionPool {
-    connections: Arc<Mutex<HashMap<String, SshCommander>>>,
+    connections: Arc<Mutex<HashMap<(String, String), SshCommander>>>,
     users_dir: std::path::PathBuf,
 }
 
@@ -106,7 +106,8 @@ impl SshConnectionPool {
 
     pub async fn open(&self, username: &str, connection_id: &str) -> Result<SshCommander> {
         let mut pool = self.connections.lock().await;
-        if let Some(ssh) = pool.get(connection_id)
+        let key = (username.to_string(), connection_id.to_string());
+        if let Some(ssh) = pool.get(&key)
             && !ssh.tx.is_closed()
         {
             return Ok(ssh.clone());
@@ -132,7 +133,7 @@ impl SshConnectionPool {
             tx,
         };
 
-        pool.insert(connection_id.to_owned(), commander.clone());
+        pool.insert(key, commander.clone());
         Ok(commander)
     }
 }

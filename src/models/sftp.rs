@@ -236,6 +236,56 @@ pub(super) fn read_chunk(
     Ok((file, content))
 }
 
+pub(super) fn create_directory_zip(
+    sftp: &Sftp,
+    ssh: &Session,
+    home: &Path,
+    rel_path: &Path,
+) -> Result<(FileEntry, Vec<u8>)> {
+    const MAX_ARCHIVE_SIZE: usize = 256 * 1024 * 1024;
+    let path = home.join(rel_path);
+    let stat = sftp.stat(&path).map_err(|err| ioerr!(path, err))?;
+    if !stat.is_dir() {
+        return Err(ioerr!(path, "Not a directory"));
+    }
+    let entry = FileEntry::from_path_and_stat(home, &path, &stat)?;
+
+    let mut channel = ssh.channel_session()?;
+    // Run zip from the selected directory so names with spaces are never
+    // interpreted as input patterns by Info-ZIP.
+    let command = format!("cd -- {} && zip -r -q -1 -y - .", shell_escape(&path));
+    channel.exec(&command)?;
+
+    let mut archive = Vec::new();
+    std::io::Read::take(&mut channel, (MAX_ARCHIVE_SIZE + 1) as u64).read_to_end(&mut archive)?;
+    if archive.len() > MAX_ARCHIVE_SIZE {
+        channel.close()?;
+        channel.wait_close()?;
+        return Err(ioerr!(path, "Directory archive exceeds 256 MiB compressed"));
+    }
+    let mut stderr = Vec::new();
+    channel.stderr().take(4096).read_to_end(&mut stderr)?;
+    channel.wait_close()?;
+    let exit_status = channel.exit_status()?;
+    if exit_status != 0 {
+        let details = String::from_utf8_lossy(&stderr);
+        let details = details.trim();
+        return Err(ioerr!(
+            path,
+            format!(
+                "Unable to create directory archive (remote zip exited {exit_status}): {}",
+                if details.is_empty() {
+                    "no error details from remote command"
+                } else {
+                    details
+                }
+            )
+        ));
+    }
+
+    Ok((entry, archive))
+}
+
 pub(super) fn read_dir(sftp: &Sftp, home: &Path, rel_path: &Path) -> Result<Vec<FileEntry>> {
     let dh = sftp
         .readdir(home.join(rel_path))
@@ -489,13 +539,21 @@ fn replace_file_via_backup(sftp: &Sftp, tmp: &Path, path: &Path) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::copy_name;
+    use super::{copy_name, shell_escape};
     use std::ffi::OsStr;
+    use std::path::Path;
 
     #[test]
     fn copy_names_match_finder_style() {
         assert_eq!(copy_name(OsStr::new("report.pdf"), 1), "report copy.pdf");
         assert_eq!(copy_name(OsStr::new("report.pdf"), 2), "report copy 2.pdf");
         assert_eq!(copy_name(OsStr::new(".env"), 1), ".env copy");
+    }
+
+    #[test]
+    fn shell_escape_quotes_paths_with_spaces_once() {
+        let path = Path::new("/home/user/superwoman/some directory");
+        let command = format!("cd -- {}", shell_escape(path));
+        assert_eq!(command, "cd -- '/home/user/superwoman/some directory'");
     }
 }

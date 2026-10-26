@@ -22,13 +22,32 @@ pub async fn get(
         return login(&url);
     };
 
+    let ssh = app.ssh_connection_pool.open(&username, "web").await?;
+    let target = ssh.download_target(&PathBuf::from(&rel_path)).await?;
+    if target.is_dir {
+        let (directory, archive) = ssh.create_directory_zip(&PathBuf::from(&rel_path)).await?;
+        let mut response = (StatusCode::OK, archive).into_response();
+        response.headers_mut().insert(
+            header::CONTENT_TYPE,
+            header::HeaderValue::from_static("application/zip"),
+        );
+        let disposition = format!(
+            "attachment; filename*=UTF-8''{}",
+            urlencoding::encode(&format!("{}.zip", directory.name))
+        );
+        if let Ok(value) = disposition.parse() {
+            response
+                .headers_mut()
+                .insert(header::CONTENT_DISPOSITION, value);
+        }
+        return Ok(response);
+    }
+
     let range = parse_range_header(&headers);
     let (start, end) = match range {
         Some((start, end)) => (start, Some(end.unwrap_or(start + MAX_CHUNK_SIZE))),
         None => (0, None),
     };
-
-    let ssh = app.ssh_connection_pool.open(&username, "web").await?;
     let (file, content) = ssh
         .read_chunk(&PathBuf::from(&rel_path), start, end)
         .await?;

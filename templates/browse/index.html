@@ -99,10 +99,9 @@
         </td>
         <td class="size">{{ file.size_human() }}</td>
         <td class="action-download">
-          {% if !file.is_dir %}
           <a href="/{{ username | urlencode }}/raw/{{ file.rel_path | urlencode }}?dl=true" download
-            aria-label="Download {{ file.name }}"><span class="icon" aria-hidden="true">&#xf019;</span></a>
-          {% endif %}
+            aria-label="Download {{ file.name }}{% if file.is_dir %} as ZIP{% endif %}"><span class="icon"
+              aria-hidden="true">&#xf019;</span></a>
         </td>
         <td class="time">{{ file.mtime_human() }}</td>
       </tr>

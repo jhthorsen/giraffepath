@@ -5,6 +5,7 @@ use askama::Template;
 use ssh2::{RenameFlags, Session, Sftp};
 use std::io::{Read, Seek, Write};
 use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 type Result<T> = std::result::Result<T, Error>;
 
@@ -396,12 +397,20 @@ pub(super) fn write_file(sftp: &Sftp, home: &Path, rel_path: &Path, content: &[u
             )
             .map_err(|err| ioerr!(tmp, err))?;
         fh.write_all(content)?;
-        sftp.rename(
+        if let Err(native_err) = sftp.rename(
             &tmp,
             &path,
             Some(RenameFlags::NATIVE | RenameFlags::OVERWRITE),
-        )
-        .map_err(|err| ioerr!(path, err))?;
+        ) {
+            tracing::debug!(%native_err, path = %path.display(), "Native SFTP rename failed; retrying standard rename");
+            if let Err(standard_err) = sftp.rename(&tmp, &path, Some(RenameFlags::OVERWRITE)) {
+                tracing::debug!(%standard_err, path = %path.display(), "Standard SFTP rename failed; retrying with backup and rollback");
+                if sftp.stat(&tmp).is_err() && sftp.stat(&path).is_ok() {
+                    return Ok(());
+                }
+                replace_file_via_backup(sftp, &tmp, &path)?;
+            }
+        }
         Ok(())
     })();
 
@@ -410,6 +419,65 @@ pub(super) fn write_file(sftp: &Sftp, home: &Path, rel_path: &Path, content: &[u
     }
 
     res
+}
+
+fn replace_file_via_backup(sftp: &Sftp, tmp: &Path, path: &Path) -> Result<()> {
+    let Some(filename) = path.file_name() else {
+        return Err(ioerr!(path, "Unable to get file name for backup"));
+    };
+    let timestamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let mut suffix = 0u32;
+    let backup = loop {
+        let backup = path.with_file_name(format!(
+            ".{}.giraffepath-backup-{timestamp}-{suffix}",
+            filename.to_string_lossy()
+        ));
+        if sftp.stat(&backup).is_err() {
+            break backup;
+        }
+        suffix = suffix.saturating_add(1);
+    };
+
+    // If the destination is absent, a plain SFTP rename may work even when overwrite is unsupported.
+    match sftp.rename(tmp, path, Some(RenameFlags::empty())) {
+        Ok(()) => return Ok(()),
+        Err(install_error) if sftp.stat(path).is_err() => {
+            return Err(ioerr!(path, install_error));
+        }
+        Err(_) => {}
+    }
+
+    sftp.rename(path, &backup, Some(RenameFlags::empty()))
+        .map_err(|err| {
+            ioerr!(
+                path,
+                format!("unable to preserve original before replacement: {err}")
+            )
+        })?;
+
+    match sftp.rename(tmp, path, Some(RenameFlags::empty())) {
+        Ok(()) => {
+            if let Err(error) = sftp.unlink(&backup) {
+                tracing::warn!(%error, backup = %backup.display(), "Unable to remove bookmark backup after replacement");
+            }
+            Ok(())
+        }
+        Err(install_error) => match sftp.rename(&backup, path, Some(RenameFlags::empty())) {
+            Ok(()) => Err(ioerr!(
+                path,
+                format!("unable to install new file; original restored: {install_error}")
+            )),
+            Err(restore_error) => Err(ioerr!(
+                backup,
+                format!(
+                    "unable to install new file ({install_error}) or restore original ({restore_error})"
+                )
+            )),
+        },
+    }
 }
 
 #[cfg(test)]

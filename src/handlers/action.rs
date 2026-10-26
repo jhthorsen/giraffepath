@@ -63,7 +63,10 @@ pub async fn action(
             for id in &form.id {
                 let path = PathBuf::from(id);
                 if path.parent() != Some(rel_path.as_path()) {
-                    return Err(err(StatusCode::BAD_REQUEST, "Trash path is outside the current directory"));
+                    return Err(err(
+                        StatusCode::BAD_REQUEST,
+                        "Trash path is outside the current directory",
+                    ));
                 }
                 ssh.send_to_trash(&path).await?;
             }

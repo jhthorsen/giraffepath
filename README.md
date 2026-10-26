@@ -47,8 +47,7 @@ A web-based file browser and WebDAV server over SSH/SFTP, with OIDC authenticati
 - [x] Keyboard shortcuts (j/k/h/l vim navigation)
 - [ ] Remember selected row when navigating back
 - [x] Multi-select with bulk delete and move
-- [ ] Bookmarks (GTK/Freedesktop `~/.config/gtk-3.0/bookmarks`)
-- [ ] Favorites (per-row toggle, shown in sidebar)
+- [x] Bookmarks (GTK/Freedesktop `~/.config/gtk-3.0/bookmarks`)
 - [ ] Mobile-responsive layout (off-canvas sidebar, touch-friendly)
 
 ### File Sharing

@@ -3,6 +3,7 @@ use axum::routing::{any, get, post};
 mod action;
 mod auth;
 mod blob;
+mod bookmarks;
 mod browse;
 mod raw;
 mod static_files;
@@ -21,6 +22,10 @@ pub fn routes(state: super::AppState) -> axum::Router {
     .route("/{username}/actions/{action}", post(action::action_from_root))
     .route("/{username}/actions/{action}/", post(action::action_from_root))
     .route("/{username}/actions/{action}/{*file}", post(action::action))
+    .route(
+        "/{username}/bookmarks/{*file}",
+        post(bookmarks::add).delete(bookmarks::remove),
+    )
     .route("/{username}/browse", get(browse::browse_from_root))
     .route("/{username}/browse/", get(browse::browse_from_root))
     .route("/{username}/browse/{*file}", get(browse::browse))

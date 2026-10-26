@@ -45,6 +45,14 @@ pub(super) enum SshCommand {
         max_size: u64,
         respond_to: oneshot::Sender<Result<(FileEntry, Vec<u8>)>>,
     },
+    ReadBookmarks {
+        respond_to: oneshot::Sender<Result<Vec<String>>>,
+    },
+    ModifyBookmarks {
+        rel_path: PathBuf,
+        add: bool,
+        respond_to: oneshot::Sender<Result<()>>,
+    },
     RestoreFromTrash {
         id: String,
         respond_to: oneshot::Sender<Result<FileEntry>>,
@@ -152,6 +160,8 @@ async fn spawn(mut rx: mpsc::Receiver<SshCommand>, ssh: ssh2::Session) -> Result
             SshCommand::ReadAcl { name, respond_to } => respond_to.send(sftp::read_acl(&sftp, &home, &name)).ok(),
             SshCommand::ReadDir { rel_path, respond_to } => respond_to.send(sftp::read_dir(&sftp, &home, &rel_path)).ok(),
             SshCommand::ReadSmallFile { rel_path, max_size, respond_to } => respond_to.send(sftp::read_small_file(&sftp, &home, &rel_path, max_size)).ok(),
+            SshCommand::ModifyBookmarks { rel_path, add, respond_to } => respond_to.send(sftp::modify_bookmarks(&sftp, &home, &rel_path, add)).ok(),
+            SshCommand::ReadBookmarks { respond_to } => respond_to.send(sftp::read_bookmarks(&sftp, &home)).ok(),
             SshCommand::RestoreFromTrash { id, respond_to } => respond_to.send(sftp::restore_from_trash(&sftp, &ssh, &home, &id)).ok(),
             SshCommand::SendToTrash { rel_path, respond_to } => respond_to.send(sftp::send_to_trash(&sftp, &ssh, &home, &rel_path)).ok(),
             SshCommand::Stat { rel_path, respond_to } => respond_to.send(sftp::stat(&sftp, &home, &rel_path)).ok(),
@@ -170,6 +180,41 @@ pub struct SshCommander {
 }
 
 impl SshCommander {
+    pub async fn read_bookmarks(&self) -> Result<Vec<String>> {
+        let (tx, rx) = oneshot::channel();
+        self.tx
+            .send(SshCommand::ReadBookmarks { respond_to: tx })
+            .await?;
+        rx.await
+            .map_err(|_| Error::Ssh("Failed to receive Bookmarks".into()))?
+    }
+
+    pub async fn modify_bookmarks(&self, rel_path: &Path, add: bool) -> Result<()> {
+        if rel_path.is_absolute()
+            || rel_path.components().any(|part| {
+                matches!(
+                    part,
+                    std::path::Component::ParentDir
+                        | std::path::Component::RootDir
+                        | std::path::Component::Prefix(_)
+                )
+            })
+        {
+            return Err(Error::Ssh("Invalid bookmark path".into()));
+        }
+        let rel_path = clean_path(rel_path);
+        let (tx, rx) = oneshot::channel();
+        self.tx
+            .send(SshCommand::ModifyBookmarks {
+                rel_path,
+                add,
+                respond_to: tx,
+            })
+            .await?;
+        rx.await
+            .map_err(|_| Error::Ssh("Failed to receive ModifyBookmarks".into()))?
+    }
+
     fn check_access(&self, rel_path: &Path, level: Access) -> Result<()> {
         let acl = self.acl.read().unwrap();
         match acl.find_rule(rel_path).check(level) {

@@ -42,7 +42,7 @@
   </header>
 
   <table class="browser-page-files" on:load="onBrowserLoad(ctx)"
-    data-kbd="ArrowDown,j:browserFocusNext; ArrowUp,k:browserFocusPrevious; ArrowRight,l:browserOpen; x:browserToggleSelection; a:browserSelectAll; shift+a:browserClearSelection"
+    data-kbd="ArrowDown,j:browserFocusNext; ArrowUp,k:browserFocusPrevious; ArrowRight,l:browserOpen; x:browserToggleSelection; b:browserToggleBookmark; a:browserSelectAll; shift+a:browserClearSelection"
     data-kbd-go-back="ArrowLeft,h">
     <caption class="offscreen">Files in {{ rel_dir }}</caption>
     <thead>
@@ -54,6 +54,7 @@
         </th>
         <th scope="col" class="name">Name</th>
         <th scope="col" class="action-rename"><abbr data-tooltip="Rename">R</abbr></th>
+        <th scope="col" class="action-bookmark"><abbr data-tooltip="Bookmark">B</abbr></th>
         <th scope="col" class="size">Size</th>
         <th scope="col" class="action-download"><abbr data-tooltip="Download">D</abbr></th>
         <th scope="col" class="time">Changed</th>
@@ -64,8 +65,7 @@
       <tr data-rel-path="{{ file.rel_path }}">
         <td class="action-select">
           <input type="checkbox" form="browser_trash_form" name="id[]" value="{{ file.rel_path }}"
-            aria-label="Select {{ file.name }}" on:load
-            on:change="renderBrowserForms()"
+            aria-label="Select {{ file.name }}" on:load on:change="renderBrowserForms()"
             on:click="if (evt.detail) browserFilesAction.show(el, el.checked)">
         </td>
         <td class="name">
@@ -86,6 +86,16 @@
             on:click="toggleBrowserRename(el.closest('tr'))" data-kbd="r:browserRename"><span class="icon"
               aria-hidden="true">&#xf044;</span></button>
         </td>
+        <td class="action-bookmark">
+          <form action="/{{ username | urlencode }}/bookmarks/{{ file.rel_path | urlencode }}">
+            <button type="button"
+              aria-label="{% if bookmarked_paths.contains(&file.rel_path) %}Remove bookmark for{% else %}Add bookmark for{% endif %} {{ file.name }}"
+              on:load
+              on:click="evt.preventDefault(); ctx.fetch(el.form.action, {method: '{% if bookmarked_paths.contains(&file.rel_path) %}DELETE{% else %}POST{% endif %}'})"><span
+                class="icon" aria-hidden="true">{% if bookmarked_paths.contains(&file.rel_path) %}&#xf02e;{% else
+                %}&#xf097;{% endif %}</span></button>
+          </form>
+        </td>
         <td class="size">{{ file.size_human() }}</td>
         <td class="action-download">
           {% if !file.is_dir %}
@@ -98,7 +108,7 @@
       {% endfor %}
       {% if files.is_empty() %}
       <tr>
-        <td colspan="6">This directory is empty.</td>
+        <td colspan="7">This directory is empty.</td>
       </tr>
       {% endif %}
     </tbody>
@@ -225,6 +235,14 @@
     evt.preventDefault()
     checkbox.checked = !checkbox.checked
     checkbox.dispatchEvent(new Event('change', {bubbles: true}))
+  }
+
+  function browserToggleBookmark(evt) {
+    const row = evt.target.closest('tr[data-rel-path]')
+    const button = row && $(row, 'td.action-bookmark button')
+    if (!button) return
+    evt.preventDefault()
+    button.click()
   }
 
   function browserSelectAll(evt) {
@@ -372,7 +390,7 @@
 
     a,
     a:hover {
-      --pico-text-decoration: none;
+      --pico-text-decoration: none !important;
     }
 
     a,
@@ -411,6 +429,7 @@
       white-space: nowrap;
     }
 
+    .action-bookmark,
     .action-select,
     .action-rename,
     .action-download {

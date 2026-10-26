@@ -9,6 +9,7 @@ pub struct Page {
     breadcrumbs: Vec<super::Breadcrumb>,
     files: Vec<crate::models::FileEntry>,
     rel_dir: String,
+    bookmarked_paths: Vec<String>,
 }
 
 pub async fn browse(
@@ -23,6 +24,8 @@ pub async fn browse(
     };
 
     let ssh = app.ssh_connection_pool.open(&username, "web").await?;
+    let bookmarks = ssh.read_bookmarks().await.unwrap_or_default();
+    let bookmarked_paths = bookmarks;
     let mut files = ssh.read_dir(&PathBuf::from(&rel_dir)).await?;
     files.sort_by(|a, b| (b.is_dir, a.name.to_lowercase()).cmp(&(a.is_dir, b.name.to_lowercase())));
 
@@ -31,6 +34,7 @@ pub async fn browse(
         ctx,
         breadcrumbs: super::Breadcrumb::make_breadcrumbs(&rel_dir),
         rel_dir,
+        bookmarked_paths,
         files: files
             .into_iter()
             .filter(|f| !f.name.starts_with('.'))

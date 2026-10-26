@@ -49,8 +49,6 @@ impl From<models::error::Error> for crate::helpers::ErrorTemplate {
             models::error::Error::Ssh(_) => StatusCode::INTERNAL_SERVER_ERROR,
         };
 
-        if status == StatusCode::INTERNAL_SERVER_ERROR {}
-
         tracing::error!(friendly = err.to_string(), error = err.to_string());
         crate::helpers::ErrorTemplate {
             friendly: err.to_string(),

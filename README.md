@@ -43,7 +43,7 @@ A web-based file browser and WebDAV server over SSH/SFTP, with OIDC authenticati
 - [ ] Click-to-edit breadcrumb navigation
 - [ ] File detail preview pane
 - [ ] Lazy-load file entries via SSE
-- [ ] Fuzzy file search
+- [x] Fuzzy file search (admin-provided index)
 - [x] Keyboard shortcuts (j/k/h/l vim navigation)
 - [ ] Remember selected row when navigating back
 - [x] Multi-select with bulk delete and move
@@ -63,3 +63,17 @@ A web-based file browser and WebDAV server over SSH/SFTP, with OIDC authenticati
 - [x] Cross-filesystem move (SSH exec `cp` fallback)
 - [x] `.env` file support
 - [x] ACL enforcement in file browser
+
+## Fuzzy file search
+
+Search reads the newline-delimited `~/.cache/giraffepath/files.v1` index over SFTP. GiraffePath does not create or update the index and does not scan directories; the administrator controls which files are searchable by maintaining this file. The index itself is not subject to ACL rules, but each line (a path relative to the remote user's home directory) is checked against the user's ACL before it is shown.
+
+For example, from the remote user's home directory:
+
+```sh
+mkdir -p ~/.cache/giraffepath
+cd ~
+fdfind -tf | LC_ALL=C sort > ~/.cache/giraffepath/files.v1
+```
+
+`fdfind` applies its own ignore rules and defaults. Use `fdfind --hidden -tf` if hidden files should be included. Sorted indexes let directory-scoped queries seek to the directory's range; unsorted indexes still work but require scanning the entries to find that range. The search form has separate Directory and Fuzzy query fields. Opening search from a directory pre-fills Directory with that location; matching includes its descendants. The fuzzy query is matched against each path relative to the selected directory. The index can be refreshed by the administrator at any time and must be smaller than 64 MiB and readable over SFTP.

@@ -189,6 +189,26 @@ impl SshCommander {
             .map_err(|_| Error::Ssh("Failed to receive Bookmarks".into()))?
     }
 
+    pub async fn read_file_index(&self) -> Result<Vec<u8>> {
+        const MAX_INDEX_SIZE: u64 = 64 * 1024 * 1024;
+        let path = Path::new(".cache/giraffepath/files.v1");
+        // The index is search metadata, not a browsable file, so its own ACL rule
+        // must not be required. Individual indexed paths are still ACL-checked.
+        let (file, content) = self.read_small_file_unchecked(path, MAX_INDEX_SIZE).await?;
+        if file.size > MAX_INDEX_SIZE {
+            return Err(Error::Ssh("File search index exceeds 64 MiB".into()));
+        }
+        Ok(content)
+    }
+
+    pub fn can_read_file(&self, rel_path: &Path) -> bool {
+        !rel_path.is_absolute()
+            && rel_path
+                .components()
+                .all(|part| matches!(part, std::path::Component::Normal(_)))
+            && self.check_access(rel_path, Access::ReadFile).is_ok()
+    }
+
     pub async fn modify_bookmarks(&self, rel_path: &Path, add: bool) -> Result<()> {
         if rel_path.is_absolute()
             || rel_path.components().any(|part| {
@@ -292,9 +312,24 @@ impl SshCommander {
         let rel_path = clean_path(rel_path);
         self.check_access(&rel_path, Access::ReadFile)?;
 
+        self.read_small_file_unchecked(&rel_path, max_size).await
+    }
+
+    async fn read_small_file_unchecked(
+        &self,
+        rel_path: &Path,
+        max_size: u64,
+    ) -> Result<(FileEntry, Vec<u8>)> {
         let (tx, rx) = oneshot::channel();
-        self.tx.send(SshCommand::ReadSmallFile { rel_path: rel_path.to_path_buf(), max_size, respond_to: tx }).await?;
-        rx.await.map_err(|_| Error::Ssh("Failed to receive ReadPlain".into()))?
+        self.tx
+            .send(SshCommand::ReadSmallFile {
+                rel_path: rel_path.to_path_buf(),
+                max_size,
+                respond_to: tx,
+            })
+            .await?;
+        rx.await
+            .map_err(|_| Error::Ssh("Failed to receive ReadPlain".into()))?
     }
 
     #[rustfmt::skip]
@@ -320,6 +355,16 @@ impl SshCommander {
     pub async fn stat(&self, rel_path: &Path) -> Result<FileEntry> {
         let rel_path = clean_path(rel_path);
         self.check_access(&rel_path, Access::ReadDir)?;
+
+        let (tx, rx) = oneshot::channel();
+        self.tx.send(SshCommand::Stat { rel_path: rel_path.to_path_buf(), respond_to: tx }).await?;
+        rx.await.map_err(|_| Error::Ssh("Failed to receive Stat".into()))?
+    }
+
+    #[rustfmt::skip]
+    pub async fn stat_file(&self, rel_path: &Path) -> Result<FileEntry> {
+        let rel_path = clean_path(rel_path);
+        self.check_access(&rel_path, Access::ReadFile)?;
 
         let (tx, rx) = oneshot::channel();
         self.tx.send(SshCommand::Stat { rel_path: rel_path.to_path_buf(), respond_to: tx }).await?;

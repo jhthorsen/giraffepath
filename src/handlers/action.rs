@@ -16,6 +16,8 @@ pub struct ActionForm {
     id: Vec<String>,
     #[serde(default)]
     name: Vec<String>,
+    #[serde(default)]
+    return_to: Option<String>,
 }
 
 pub async fn action(
@@ -72,6 +74,14 @@ pub async fn action(
             }
         }
     };
+
+    if let Some(return_to) = form.return_to {
+        let search_prefix = format!("/{}/search", urlencoding::encode(&username));
+        if return_to == search_prefix || return_to.starts_with(&format!("{search_prefix}?")) {
+            return Ok(Redirect::to(&return_to).into_response());
+        }
+        return Err(err(StatusCode::BAD_REQUEST, "Invalid return URL"));
+    }
 
     super::browse::browse(State(app), Path((username, rel_dir)), ctx, session, url).await
 }

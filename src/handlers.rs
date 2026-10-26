@@ -6,6 +6,7 @@ mod blob;
 mod bookmarks;
 mod browse;
 mod raw;
+mod search;
 mod static_files;
 mod webdav;
 
@@ -22,6 +23,7 @@ pub fn routes(state: super::AppState) -> axum::Router {
     .route("/{username}/actions/{action}", post(action::action_from_root))
     .route("/{username}/actions/{action}/", post(action::action_from_root))
     .route("/{username}/actions/{action}/{*file}", post(action::action))
+    .route("/{username}/search", get(search::search))
     .route(
         "/{username}/bookmarks/{*file}",
         post(bookmarks::add).delete(bookmarks::remove),

@@ -13,6 +13,7 @@ A web-based file browser and WebDAV server over SSH/SFTP, with OIDC authenticati
 - [x] Create directories
 - [x] Rename / move files and directories (with cross-filesystem support)
 - [x] Download files
+- [x] Download directories
 - [x] Preview text files
 
 ### Authentication & Security
@@ -45,7 +46,7 @@ A web-based file browser and WebDAV server over SSH/SFTP, with OIDC authenticati
 - [ ] Lazy-load file entries via SSE
 - [x] Fuzzy file search (admin-provided index)
 - [x] Keyboard shortcuts (j/k/h/l vim navigation)
-- [ ] Remember selected row when navigating back
+- [x] Remember selected row when navigating back
 - [x] Multi-select with bulk delete and move
 - [x] Bookmarks (GTK/Freedesktop `~/.config/gtk-3.0/bookmarks`)
 - [ ] Mobile-responsive layout (off-canvas sidebar, touch-friendly)

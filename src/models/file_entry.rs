@@ -79,8 +79,12 @@ impl FileEntry {
     }
 
     pub fn size_human(&self) -> String {
+        Self::human_size(self.size)
+    }
+
+    pub(crate) fn human_size(size: u64) -> String {
         const UNITS: &[&str] = &["", "kB", "MB", "GB", "TB"];
-        let mut v = self.size as f64;
+        let mut v = size as f64;
         let mut i = 0;
         while v >= 1024.0 && i < UNITS.len() - 1 {
             v /= 1024.0;
@@ -88,7 +92,7 @@ impl FileEntry {
         }
 
         if i == 0 {
-            format!("{:.1} kB", self.size as f32 / 1024.0)
+            format!("{:.1} kB", size as f32 / 1024.0)
         } else {
             format!("{v:.1} {}", UNITS[i])
         }
@@ -110,6 +114,33 @@ impl FileEntry {
             mtime: stat.mtime.map(|t| t as i64),
             size: stat.size.unwrap_or(0),
         })
+    }
+}
+
+#[derive(Default)]
+pub struct FileSummary {
+    pub files: usize,
+    pub directories: usize,
+    pub total_file_size: u64,
+}
+
+impl FileSummary {
+    pub fn from_entries<'a>(entries: impl IntoIterator<Item = &'a FileEntry>) -> Self {
+        entries
+            .into_iter()
+            .fold(Self::default(), |mut summary, entry| {
+                if entry.is_dir {
+                    summary.directories += 1;
+                } else {
+                    summary.files += 1;
+                    summary.total_file_size += entry.size;
+                }
+                summary
+            })
+    }
+
+    pub fn total_file_size_human(&self) -> String {
+        FileEntry::human_size(self.total_file_size)
     }
 }
 
@@ -190,5 +221,26 @@ mod tests {
 
         let path3 = PathBuf::from("/home/other/file.txt");
         assert_eq!(calculate_rel_path(&home, &path3), None);
+    }
+
+    #[test]
+    fn test_file_summary_excludes_directory_sizes() {
+        let entries = [
+            FileEntry {
+                is_dir: false,
+                size: 1024,
+                ..FileEntry::default()
+            },
+            FileEntry {
+                is_dir: true,
+                size: 4096,
+                ..FileEntry::default()
+            },
+        ];
+
+        let summary = FileSummary::from_entries(entries.iter());
+        assert_eq!(summary.files, 1);
+        assert_eq!(summary.directories, 1);
+        assert_eq!(summary.total_file_size, 1024);
     }
 }

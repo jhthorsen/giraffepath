@@ -23,6 +23,7 @@ pub struct Page {
     pub bookmarked_paths: Vec<String>,
     pub return_to: String,
     pub results: Vec<SearchResult>,
+    pub summary: crate::models::file_entry::FileSummary,
 }
 
 pub struct SearchResult {
@@ -127,6 +128,9 @@ pub async fn search(
         urlencoding::encode(&directory),
         urlencoding::encode(&query),
     );
+    let summary = crate::models::file_entry::FileSummary::from_entries(
+        results.iter().map(|result| &result.file),
+    );
 
     Ok(Html(
         Page {
@@ -139,6 +143,7 @@ pub async fn search(
             bookmarked_paths,
             return_to,
             results,
+            summary,
         }
         .render()?,
     )

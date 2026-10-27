@@ -72,6 +72,15 @@
       </tr>
       {% endfor %}
     </tbody>
+    <tfoot>
+      <tr>
+        <td colspan="6" style="text-align:center;font-size:0.8em;color:var(--pico-muted-color);">
+          {{ results.len() }} results shown — {{ summary.files }} file{% if summary.files != 1 %}s{% endif %},
+          {{ summary.directories }} folder{% if summary.directories != 1 %}s{% endif %};
+          {{ summary.total_file_size_human() }} total file size
+        </td>
+      </tr>
+    </tfoot>
   </table>
   {% endif %}
 </main>

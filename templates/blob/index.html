@@ -1,11 +1,13 @@
-{% extends "layouts/base.html" %}
+{% extends "layouts/browser.html" %}
+
 {% block nav_items %}
-<li><a href="/{{ username }}">Giraffepath</a></li>
+<li><a class="browser-search-link" href="/{{ username | urlencode }}/browse/{{ self.parent_directory() | urlencode }}"
+    aria-label="Go to parent directory" title="Go to parent directory"><span class="icon"
+      aria-hidden="true">&#xf062;</span></a></li>
 {% endblock %}
 
-{% block content %}
-<main class="blob-page" on:load="ctx.listen(window, 'scroll', handleBlobPageScroll)"
-  data-kbd="Escape:handleBlobPageEscape" data-kbd-go-back="h,ArrowLeft">
+{% block browser_content %}
+<main class="browser-main blob-page" on:load data-kbd="Escape:handleBlobPageEscape" data-kbd-go-back="h,ArrowLeft">
   <header class="offscreen">
     <h1>Preview {{ username }}'s {{ file.rel_path }} file</h1>
   </header>
@@ -50,21 +52,6 @@
     if (!zoom?.checked) return
     evt.preventDefault()
     zoom.checked = false
-  }
-
-  function handleBlobPageScroll() {
-    const self = handleBlobPageScroll
-    self.ticking = self.ticking || window.requestAnimationFrame(() => {
-      const y = window.scrollY
-      if (y <= 40 || Math.abs((self.lastScrollY || 0) - y) > 300) {
-        document.querySelector('nav').classList.remove('hide')
-        self.lastScrollY = y
-      } else if (y > (self.lastScrollY || 0) && y > 40) {
-        document.querySelector('nav').classList.add('hide')
-        self.lastScrollY = y
-      }
-      self.ticking = 0
-    })
   }
 
   async function highlightBlobSourceCode($code_block) {
@@ -127,36 +114,13 @@
 {% include "partials/kbd_go_back.html" %}
 
 <style nonce="{{ ctx.nonce }}">
-  body:has(main.blob-page) {
-    nav {
-      background-color: var(--pico-background-color);
-      position: fixed;
-      top: 0;
-      left: 0;
-      right: 0;
-      transition: all 0.75s;
-    }
-
-    nav.hide {
-      opacity: 0;
-      transform translateY(-100%);
-      pointer-events: none;
-    }
-  }
-
   main.blob-page {
-    padding-block: var(--nav-height) 0;
-
-    &:has(.media-wrapper, embed) {
-      height: 100vh;
-      height: -webkit-fill-available;
-      height: 100dvh;
-      display: flex;
-    }
+    overflow: auto;
 
     .media-wrapper {
       max-width: 100%;
       max-height: 100%;
+      min-height: 0;
       overflow: auto;
       position: relative;
       display: flex;
@@ -167,10 +131,49 @@
     }
 
     label.media-wrapper {
+      width: 100%;
+      height: 100%;
+      flex: none;
+      margin: 0;
+      padding: 0.5rem 1.5rem;
+      align-items: stretch;
+      justify-content: flex-start;
       cursor: zoom-in;
 
+      img {
+        flex: none;
+        max-width: 100%;
+        max-height: 100%;
+        margin: auto;
+      }
+
       &:has(input:checked) {
+        position: fixed;
+        inset: 0;
+        z-index: 1000;
+        padding: 0;
+        background: var(--pico-background-color);
+        overscroll-behavior: contain;
         cursor: zoom-out;
+
+        &::after {
+          content: "×";
+          position: fixed;
+          top: calc(env(safe-area-inset-top, 0px) + 1rem);
+          right: calc(env(safe-area-inset-right, 0px) + 1rem);
+          z-index: 1;
+          display: grid;
+          place-items: center;
+          width: 2.5rem;
+          height: 2.5rem;
+          border-radius: 50%;
+          background: var(--pico-background-color);
+          color: var(--pico-color);
+          box-shadow: var(--pico-box-shadow);
+          font-size: 2rem;
+          line-height: 1;
+          pointer-events: none;
+        }
       }
     }
 
@@ -194,6 +197,7 @@
       max-height: none;
       width: auto;
       height: auto;
+      animation: blob-image-zoom-in 180ms ease-out;
     }
 
     audio {
@@ -207,9 +211,28 @@
     }
 
     pre {
+      flex-shrink: 0;
       padding-bottom: var(--pico-spacing);
       margin: 0;
       min-height: 100%;
+    }
+  }
+
+  @keyframes blob-image-zoom-in {
+    from {
+      opacity: 0.75;
+      transform: scale(0.98);
+    }
+
+    to {
+      opacity: 1;
+      transform: scale(1);
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    main.blob-page input:checked+img {
+      animation: none;
     }
   }
 </style>

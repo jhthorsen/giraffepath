@@ -1,4 +1,4 @@
-{% extends "layouts/base.html" %}
+{% extends "layouts/browser.html" %}
 {% import "partials/file_icon.html" as macros %}
 {% macro browser_action_button(name, shortcut) %}
 <button type="button" disabled class="link browser-action-{{ name }}" aria-label="{{ name | capitalize }} 0 files"
@@ -32,97 +32,92 @@
         class="icon" aria-hidden="true">&#xf014;</span></button>
   </form>
 </li>
-<li><a href="/{{ username | urlencode }}/search?directory={{ rel_dir | urlencode }}">Search</a></li>
-<li><a href="/{{ username }}">Giraffepath</a></li>
+<li><a class="browser-search-link" href="/{{ username | urlencode }}/search?directory={{ rel_dir | urlencode }}"
+    aria-label="Search" title="Search"><span class="icon" aria-hidden="true">&#xf002;</span></a></li>
 {% endblock %}
 
-{% block content %}
-<main class="browser-page container-fluid" aria-labelledby="browser-page-title">
+{% block browser_content %}
+<main class="browser-main" aria-labelledby="browser-page-title">
   <header class="offscreen">
     <h1 id="browser-page-title">Browse {{ username }}'s files in {{ rel_dir }}</h1>
   </header>
 
-  <table class="browser-page-files" on:load="onBrowserLoad(ctx)"
-    data-kbd="ArrowDown,j:browserFocusNext; ArrowUp,k:browserFocusPrevious; ArrowRight,l:browserOpen; x:browserToggleSelection; b:browserToggleBookmark; a:browserSelectAll; shift+a:browserClearSelection"
-    data-kbd-go-back="ArrowLeft,h">
-    <caption class="offscreen">Files in {{ rel_dir }}</caption>
-    <thead>
-      <tr>
-        <th scope="col" class="action-select">
-          <input type="checkbox" aria-label="Select all files" on:load on:change="
+  <section class="browser-files" aria-label="Files">
+    <table class="browser-page-files" on:load="onBrowserLoad(ctx)"
+      data-kbd="ArrowDown,j:browserFocusNext; ArrowUp,k:browserFocusPrevious; ArrowRight,l:browserOpen; x:browserToggleSelection; b:browserToggleBookmark; a:browserSelectAll; shift+a:browserClearSelection"
+      data-kbd-go-back="ArrowLeft,h">
+      <caption class="offscreen">Files in {{ rel_dir }}</caption>
+      <thead>
+        <tr>
+          <th scope="col" class="action-select">
+            <input type="checkbox" aria-label="Select all files" on:load on:change="
             $(`tbody input[type=checkbox][name='id[]']`, i => i.checked = el.checked)
             renderBrowserForms()">
-        </th>
-        <th scope="col" class="name">Name</th>
-        <th scope="col" class="action-rename"><abbr data-tooltip="Rename">R</abbr></th>
-        <th scope="col" class="action-bookmark"><abbr data-tooltip="Bookmark">B</abbr></th>
-        <th scope="col" class="size">Size</th>
-        <th scope="col" class="action-download"><abbr data-tooltip="Download">D</abbr></th>
-        <th scope="col" class="time">Changed</th>
-      </tr>
-    </thead>
-    <tbody>
-      {% for file in files %}
-      <tr data-rel-path="{{ file.rel_path }}">
-        <td class="action-select">
-          <input type="checkbox" form="browser_trash_form" name="id[]" value="{{ file.rel_path }}"
-            aria-label="Select {{ file.name }}" on:load on:change="renderBrowserForms()"
-            on:click="if (evt.detail) browserFilesAction.show(el, el.checked)">
-        </td>
-        <td class="name">
-          <form action="/{{ username | urlencode }}/actions/move_to/{{ rel_dir | urlencode }}" method="post"
-            data-rel-dir="{{ rel_dir }}" hidden>
-            <input type="hidden" name="id[]" value="{{ file.rel_path }}">
-            <input type="text" name="name[]" value="{{ file.name }}" aria-label="New name for {{ file.name }}"
-              autocomplete="off" required on:load on:blur="toggleBrowserRename(el.closest('tr'), false)"
-              on:keydown="if (evt.key === 'Escape') { evt.preventDefault(); abortBrowserRename(el.closest('tr')) }">
-          </form>
-          <a href="/{{ username | urlencode }}/{% if file.is_dir %}browse{% else %}blob{% endif %}/{{ file.rel_path | urlencode }}"
-            class="action-{% if file.is_dir %}browse{% else %}blob{% endif %}" title="{{ file.name }}">
-            {{ macros::file_icon(file.is_dir, file.extension().unwrap_or_default().to_ascii_lowercase()) }}
-            {{ file.name }}</a>
-        </td>
-        <td class="action-rename">
-          <button type="button" aria-label="Rename {{ file.name }}" on:load on:mousedown="evt.preventDefault()"
-            on:click="toggleBrowserRename(el.closest('tr'))" data-kbd="r:browserRename"><span class="icon"
-              aria-hidden="true">&#xf044;</span></button>
-        </td>
-        <td class="action-bookmark">
-          <form action="/{{ username | urlencode }}/bookmarks/{{ file.rel_path | urlencode }}">
-            <button type="button"
-              aria-label="{% if bookmarked_paths.contains(&file.rel_path) %}Remove bookmark for{% else %}Add bookmark for{% endif %} {{ file.name }}"
-              on:load
-              on:click="evt.preventDefault(); ctx.fetch(el.form.action, {method: '{% if bookmarked_paths.contains(&file.rel_path) %}DELETE{% else %}POST{% endif %}'})"><span
-                class="icon" aria-hidden="true">{% if bookmarked_paths.contains(&file.rel_path) %}&#xf02e;{% else
-                %}&#xf097;{% endif %}</span></button>
-          </form>
-        </td>
-        <td class="size">{{ file.size_human() }}</td>
-        <td class="action-download">
-          <a href="/{{ username | urlencode }}/raw/{{ file.rel_path | urlencode }}?dl=true" download
-            aria-label="Download {{ file.name }}{% if file.is_dir %} as ZIP{% endif %}"><span class="icon"
-              aria-hidden="true">&#xf019;</span></a>
-        </td>
-        <td class="time">{{ file.mtime_human() }}</td>
-      </tr>
-      {% endfor %}
-      {% if files.is_empty() %}
-      <tr>
-        <td colspan="7">This directory is empty.</td>
-      </tr>
-      {% endif %}
-    </tbody>
-    <tfoot>
-      <tr>
-        <td colspan="7" style="text-align:center;font-size:0.8em;color:var(--pico-muted-color);">
-          {{ summary.files + summary.directories }} items — {{ summary.files }} file{% if summary.files != 1 %}s{% endif
-          %},
-          {{ summary.directories }} folder{% if summary.directories != 1 %}s{% endif %};
-          {{ summary.total_file_size_human() }} total file size
-        </td>
-      </tr>
-    </tfoot>
-  </table>
+          </th>
+          <th scope="col" class="name">Name</th>
+          <th scope="col" class="action-rename"><abbr data-tooltip="Rename">R</abbr></th>
+          <th scope="col" class="action-bookmark"><abbr data-tooltip="Bookmark">B</abbr></th>
+          <th scope="col" class="size">Size</th>
+          <th scope="col" class="action-download"><abbr data-tooltip="Download">D</abbr></th>
+          <th scope="col" class="time">Changed</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for file in files %}
+        <tr data-rel-path="{{ file.rel_path }}">
+          <td class="action-select">
+            <input type="checkbox" form="browser_trash_form" name="id[]" value="{{ file.rel_path }}"
+              aria-label="Select {{ file.name }}" on:load on:change="renderBrowserForms()"
+              on:click="if (evt.detail) browserFilesAction.show(el, el.checked)">
+          </td>
+          <td class="name">
+            <form action="/{{ username | urlencode }}/actions/move_to/{{ rel_dir | urlencode }}" method="post"
+              data-rel-dir="{{ rel_dir }}" hidden>
+              <input type="hidden" name="id[]" value="{{ file.rel_path }}">
+              <input type="text" name="name[]" value="{{ file.name }}" aria-label="New name for {{ file.name }}"
+                autocomplete="off" required on:load on:blur="toggleBrowserRename(el.closest('tr'), false)"
+                on:keydown="if (evt.key === 'Escape') { evt.preventDefault(); abortBrowserRename(el.closest('tr')) }">
+            </form>
+            <a href="/{{ username | urlencode }}/{% if file.is_dir %}browse{% else %}blob{% endif %}/{{ file.rel_path | urlencode }}"
+              class="action-{% if file.is_dir %}browse{% else %}blob{% endif %}" title="{{ file.name }}">
+              {{ macros::file_icon(file.is_dir, file.extension().unwrap_or_default().to_ascii_lowercase()) }}
+              {{ file.name }}</a>
+          </td>
+          <td class="action-rename">
+            <button type="button" aria-label="Rename {{ file.name }}" on:load on:mousedown="evt.preventDefault()"
+              on:click="toggleBrowserRename(el.closest('tr'))" data-kbd="r:browserRename"><span class="icon"
+                aria-hidden="true">&#xf044;</span></button>
+          </td>
+          <td class="action-bookmark">
+            <form action="/{{ username | urlencode }}/bookmarks/{{ file.rel_path | urlencode }}">
+              <button type="button"
+                aria-label="{% if bookmarked_paths.contains(&file.rel_path) %}Remove bookmark for{% else %}Add bookmark for{% endif %} {{ file.name }}"
+                on:load
+                on:click="evt.preventDefault(); ctx.fetch(el.form.action, {method: '{% if bookmarked_paths.contains(&file.rel_path) %}DELETE{% else %}POST{% endif %}'}).then(() => ctx.fetch('/{{ username | urlencode }}/bookmarks?sidebar=true'))"><span
+                  class="icon" aria-hidden="true">{% if bookmarked_paths.contains(&file.rel_path) %}&#xf02e;{% else
+                  %}&#xf097;{% endif %}</span></button>
+            </form>
+          </td>
+          <td class="size">{{ file.size_human() }}</td>
+          <td class="action-download">
+            <a href="/{{ username | urlencode }}/raw/{{ file.rel_path | urlencode }}?dl=true" download
+              aria-label="Download {{ file.name }}{% if file.is_dir %} as ZIP{% endif %}"><span class="icon"
+                aria-hidden="true">&#xf019;</span></a>
+          </td>
+          <td class="time">{{ file.mtime_human() }}</td>
+        </tr>
+        {% endfor %}
+        {% if files.is_empty() %}
+        <tr>
+          <td colspan="7">This directory is empty.</td>
+        </tr>
+        {% endif %}
+      </tbody>
+    </table>
+  </section>
+  <footer class="browser-summary">
+    {{ summary.files + summary.directories }} items — {% include "partials/file_summary.html" %}
+  </footer>
 
   <div id="browser_files_action" data-open="false" role="toolbar" aria-label="Actions" on:load
     on:focusin="browserFilesAction.show(el)" on:focusout="browserFilesAction.hide(el)"
@@ -381,73 +376,6 @@
 <style nonce="{{ ctx.nonce }}">
   .browser-action-trash .icon {
     color: var(--pico-del-color);
-  }
-
-  .browser-page-files {
-    tbody tr:hover {
-      background-color: color-mix(in srgb, var(--pico-primary) 4%, transparent);
-    }
-
-    tbody tr:has(.action-select input:checked) {
-      background-color: color-mix(in srgb, var(--pico-primary) 8%, transparent);
-    }
-
-    th,
-    td {
-      padding: calc(var(--pico-spacing) / 2) 0.15rem;
-    }
-
-    a,
-    a:hover {
-      --pico-text-decoration: none !important;
-    }
-
-    a,
-    button {
-      margin: 0;
-      padding: 0;
-      border: 0;
-      background: transparent;
-    }
-
-    .name {
-      a {
-        text-decoration: none;
-        display: block;
-        overflow: hidden;
-        text-overflow: ellipsis;
-        max-width: calc(100vw - 30em);
-        min-width: 20em;
-        white-space: nowrap;
-
-        &:hover {
-          --pico-text-decoration: underline !important;
-        }
-      }
-
-      input {
-        width: 100%;
-        margin-inline: 0;
-        margin-block: calc(var(--pico-form-element-spacing-vertical) * -1) !important;
-      }
-    }
-
-    .size,
-    .time {
-      width: 2em;
-      text-align: right;
-      white-space: nowrap;
-    }
-
-    .action-bookmark,
-    .action-select,
-    .action-rename,
-    .action-download {
-      width: 2em;
-      text-align: center;
-      padding-inline: 0.15rem;
-      white-space: nowrap;
-    }
   }
 
   #browser_files_action {

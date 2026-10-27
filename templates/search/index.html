@@ -1,15 +1,16 @@
-{% extends "layouts/base.html" %}
+{% extends "layouts/browser.html" %}
 {% import "partials/file_icon.html" as macros %}
 
 {% block nav_items %}
-<li><a href="/{{ username | urlencode }}">Browse</a></li>
-<li><a href="/{{ username | urlencode }}/search">Search</a></li>
-<li><a href="/">Giraffepath</a></li>
+<li><a class="browser-search-link" href="/{{ username | urlencode }}/browse/{{ directory | urlencode }}"
+    aria-label="Browse directory" title="Browse directory"><span class="icon" aria-hidden="true">&#xf07b;</span></a>
+</li>
 {% endblock %}
 
-{% block content %}
-<main class="container-fluid" aria-labelledby="search-title">
-  <form action="/{{ username | urlencode }}/search" method="get">
+{% block browser_content %}
+<main class="browser-main" aria-labelledby="search-title">
+  <h1 id="search-title" class="offscreen">Search {{ username }}'s files</h1>
+  <form class="browser-search" action="/{{ username | urlencode }}/search" method="get">
     <input type="hidden" name="limit" value="{{ limit }}">
     <fieldset role="search">
       <input type="search" name="q" value="{{ query }}" placeholder="Search indexed files…"
@@ -19,125 +20,70 @@
       <button type="submit">Search</button>
     </fieldset>
   </form>
-  {% if query.is_empty() %}
-  <p class="placeholder">Enter a query to find files in the selected directory.</p>
-  {% else if results.is_empty() %}
-  <p class="placeholder">No matching indexed files.</p>
-  {% else %}
-  <table class="search-results browser-page-files">
-    <caption class="offscreen">Search results for {{ query }}</caption>
-    <thead>
-      <tr>
-        <th scope="col" class="file-icon"><span class="offscreen">Type</span></th>
-        <th scope="col" class="name">Name</th>
-        <th scope="col" class="size">Size</th>
-        <th scope="col" class="action-download"><abbr data-tooltip="Download">D</abbr></th>
-        <th scope="col" class="action-bookmark"><abbr data-tooltip="Bookmark">B</abbr></th>
-        <th scope="col" class="time">Changed</th>
-      </tr>
-    </thead>
-    <tbody>
-      {% for result in results %}
-      <tr data-rel-path="{{ result.file.rel_path }}">
-        <td class="file-icon">
-          {{ macros::file_icon(result.file.is_dir, result.file.extension().unwrap_or_default().to_ascii_lowercase()) }}
-        </td>
-        <td class="name">
-          <a href="/{{ username | urlencode }}/{% if result.file.is_dir %}browse{% else %}blob{% endif %}/{{ result.file.rel_path | urlencode }}"
-            title="{{ result.file.name }}">{{ result.file.name }}</a>
-          {% if !result.parent.is_empty() %}
-          <a href="/{{ username | urlencode }}/browse/{{ result.parent | urlencode }}" class="directory">{{
-            result.parent }}</a>
-          {% endif %}
-        </td>
-        <td class="size">{{ result.file.size_human() }}</td>
-        <td class="action-download">
-          {% if !result.file.is_dir %}
-          <a href="/{{ username | urlencode }}/raw/{{ result.file.rel_path | urlencode }}?dl=true"
-            aria-label="Download {{ result.file.name }}"><span class="icon" aria-hidden="true">&#xf019;</span></a>
-          {% endif %}
-        </td>
-        <td class="action-bookmark">
-          <form method="post"
-            action="/{{ username | urlencode }}/bookmarks/{{ result.file.rel_path | urlencode }}?return_to={{ return_to | urlencode }}">
-            <button type="button"
-              aria-label="{% if bookmarked_paths.contains(&result.file.rel_path) %}Remove bookmark for{% else %}Add bookmark for{% endif %} {{ result.file.name }}"
-              on:load
-              on:click="ctx.fetch(el.form.action, {method: '{% if bookmarked_paths.contains(&result.file.rel_path) %}DELETE{% else %}POST{% endif %}'})"><span
-                class="icon" aria-hidden="true">{% if bookmarked_paths.contains(&result.file.rel_path) %}&#xf02e;{% else
-                %}&#xf097;{% endif %}</span></button>
-          </form>
-        </td>
-        <td class="time">{{ result.file.mtime_human() }}</td>
-      </tr>
-      {% endfor %}
-    </tbody>
-    <tfoot>
-      <tr>
-        <td colspan="6" style="text-align:center;font-size:0.8em;color:var(--pico-muted-color);">
-          {{ results.len() }} results shown — {{ summary.files }} file{% if summary.files != 1 %}s{% endif %},
-          {{ summary.directories }} folder{% if summary.directories != 1 %}s{% endif %};
-          {{ summary.total_file_size_human() }} total file size
-        </td>
-      </tr>
-    </tfoot>
-  </table>
+  <section class="browser-files" aria-label="Search results">
+    {% if query.is_empty() %}
+    <p class="placeholder search-empty">Enter a query to find files in the selected directory.</p>
+    {% else if results.is_empty() %}
+    <p class="placeholder">No matching indexed files.</p>
+    {% else %}
+    <table class="search-results browser-page-files">
+      <caption class="offscreen">Search results for {{ query }}</caption>
+      <thead>
+        <tr>
+          <th scope="col" class="file-icon"><span class="offscreen">Type</span></th>
+          <th scope="col" class="name">Name</th>
+          <th scope="col" class="size">Size</th>
+          <th scope="col" class="action-download"><abbr data-tooltip="Download">D</abbr></th>
+          <th scope="col" class="action-bookmark"><abbr data-tooltip="Bookmark">B</abbr></th>
+          <th scope="col" class="time">Changed</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for result in results %}
+        <tr data-rel-path="{{ result.file.rel_path }}">
+          <td class="file-icon">
+            {{ macros::file_icon(result.file.is_dir, result.file.extension().unwrap_or_default().to_ascii_lowercase())
+            }}
+          </td>
+          <td class="name">
+            <a href="/{{ username | urlencode }}/{% if result.file.is_dir %}browse{% else %}blob{% endif %}/{{ result.file.rel_path | urlencode }}"
+              title="{{ result.file.name }}">{{ result.file.name }}</a>
+            {% if !result.parent.is_empty() %}
+            <a href="/{{ username | urlencode }}/browse/{{ result.parent | urlencode }}" class="directory">{{
+              result.parent }}</a>
+            {% endif %}
+          </td>
+          <td class="size">{{ result.file.size_human() }}</td>
+          <td class="action-download">
+            {% if !result.file.is_dir %}
+            <a href="/{{ username | urlencode }}/raw/{{ result.file.rel_path | urlencode }}?dl=true"
+              aria-label="Download {{ result.file.name }}"><span class="icon" aria-hidden="true">&#xf019;</span></a>
+            {% endif %}
+          </td>
+          <td class="action-bookmark">
+            <form method="post"
+              action="/{{ username | urlencode }}/bookmarks/{{ result.file.rel_path | urlencode }}?return_to={{ return_to | urlencode }}">
+              <button type="button"
+                aria-label="{% if bookmarked_paths.contains(&result.file.rel_path) %}Remove bookmark for{% else %}Add bookmark for{% endif %} {{ result.file.name }}"
+                on:load
+                on:click="ctx.fetch(el.form.action, {method: '{% if bookmarked_paths.contains(&result.file.rel_path) %}DELETE{% else %}POST{% endif %}'}).then(() => ctx.fetch('/{{ username | urlencode }}/bookmarks?sidebar=true'))"><span
+                  class="icon" aria-hidden="true">{% if bookmarked_paths.contains(&result.file.rel_path) %}&#xf02e;{%
+                  else
+                  %}&#xf097;{% endif %}</span></button>
+            </form>
+          </td>
+          <td class="time">{{ result.file.mtime_human() }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% endif %}
+  </section>
+  {% if !query.is_empty() %}
+  <footer class="browser-summary">
+    {{ results.len() }} results shown — {% include "partials/file_summary.html" %}
+  </footer>
   {% endif %}
 </main>
 
-<style nonce="{{ ctx.nonce }}">
-  .search-results {
-
-    th,
-    td {
-      padding: calc(var(--pico-spacing) / 2) 0.15rem;
-    }
-
-    a,
-    button {
-      margin: 0;
-      padding: 0;
-      border: 0;
-      background: transparent;
-    }
-
-    .name {
-      a {
-        text-decoration: none;
-        max-width: calc(100vw - 30em);
-        min-width: 20em;
-        overflow: hidden;
-        text-overflow: ellipsis;
-        white-space: nowrap;
-        display: block;
-
-        &:hover {
-          text-decoration: underline;
-        }
-
-        &.directory {
-          color: var(--pico-muted-color);
-          font-size: 0.8em;
-          display: block;
-        }
-      }
-    }
-
-    .action-bookmark,
-    .action-download,
-    .file-icon {
-      padding-inline: 0.15rem;
-      text-align: center;
-      white-space: nowrap;
-      width: 2em;
-    }
-
-    .size,
-    .time {
-      text-align: right;
-      white-space: nowrap;
-      width: 2em;
-    }
-  }
-</style>
 {% endblock %}

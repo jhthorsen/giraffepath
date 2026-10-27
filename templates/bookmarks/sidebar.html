@@ -1,0 +1,20 @@
+<aside id="browse-sidebar" data-swap="morph" aria-label="Browse locations">
+  {% include "partials/sidebar_brand.html" %}
+  <nav>
+    <ul>
+      <li><a href="/{{ username | urlencode }}/browse">Home</a></li>
+      {% for location in common_locations %}
+      <li><a href="/{{ username | urlencode }}/browse/{{ location.rel_path | urlencode }}">{{ location.name }}</a></li>
+      {% endfor %}
+    </ul>
+
+    {% if !bookmarked_directories.is_empty() %}
+    <hr>
+    <ul>
+      {% for location in bookmarked_directories %}
+      <li><a href="/{{ username | urlencode }}/browse/{{ location.rel_path | urlencode }}">{{ location.name }}</a></li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+  </nav>
+</aside>

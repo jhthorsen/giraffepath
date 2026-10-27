@@ -58,3 +58,36 @@ pub async fn browse_from_root(
 ) -> HttpResult {
     browse(state, Path((username, String::new())), ctx, session, url).await
 }
+
+#[cfg(test)]
+mod template_tests {
+    use super::*;
+
+    #[test]
+    fn browser_shell_renders_navigation_actions_and_summary() {
+        for csr in [false, true] {
+            let html = Page {
+                ctx: RequestContext {
+                    csr,
+                    nonce: "test".into(),
+                },
+                username: "alice".into(),
+                breadcrumbs: Vec::new(),
+                files: Vec::new(),
+                summary: Default::default(),
+                rel_dir: String::new(),
+                bookmarked_paths: Vec::new(),
+            }
+            .render()
+            .unwrap();
+
+            assert!(html.contains("class=\"browser-shell\""));
+            assert!(html.contains("id=\"browser_paste_form\""));
+            assert!(html.contains("id=\"browse-sidebar\""));
+            assert!(html.contains("data-src=\"/alice/bookmarks?sidebar=true\""));
+            assert!(html.contains("class=\"browser-summary\""));
+            assert!(html.contains("This directory is empty."));
+            assert_eq!(html.matches("id=\"breadcrumbs\"").count(), 1);
+        }
+    }
+}

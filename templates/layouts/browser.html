@@ -1,0 +1,272 @@
+{% extends "layouts/base.html" %}
+
+{% block content %}
+<div class="browser-shell">
+  <nav class="container-fluid">
+    {% include "partials/breadcrumbs.html" %}
+    <ul>
+      {% block nav_items %}{% endblock %}
+    </ul>
+  </nav>
+  <aside id="browse-sidebar" data-swap="keep" data-src="/{{ username | urlencode }}/bookmarks?sidebar=true"
+    aria-label="Browse locations" on:load="ctx.fetch(el.dataset.src)">
+    {% include "partials/sidebar_brand.html" %}
+    <p class="placeholder">Loading locations…</p>
+  </aside>
+  {% block browser_content %}{% endblock %}
+</div>
+
+<style nonce="{{ ctx.nonce }}">
+  .browser-shell {
+    display: grid;
+    grid-template-columns: 14rem minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+    height: 100vh;
+    height: 100dvh;
+    overflow: hidden;
+  }
+
+  .browser-shell>nav {
+    grid-column: 2;
+    min-width: 0;
+    overflow-x: auto;
+    background: var(--pico-background-color);
+
+    ul:first-child {
+      margin-left: 0;
+    }
+
+    >ul:last-child {
+      flex-shrink: 0;
+    }
+
+    .browser-search-link {
+      display: inline-flex;
+      align-items: center;
+      vertical-align: middle;
+      text-decoration: none;
+    }
+  }
+
+  #browse-sidebar {
+    grid-column: 1;
+    grid-row: 1 / -1;
+    min-height: 0;
+    overflow: auto;
+    overscroll-behavior: contain;
+    padding: var(--pico-spacing);
+    background: color-mix(in srgb, var(--pico-primary) 8%, var(--pico-background-color));
+
+    .sidebar-brand {
+      display: flex;
+      align-items: center;
+      gap: 0.6rem;
+      margin: 0 0 1.25rem;
+      padding: 0.25rem 0.5rem;
+      color: var(--pico-color);
+      font-size: 1.4rem;
+      font-weight: 200;
+      letter-spacing: -0.02em;
+      white-space: nowrap;
+
+      svg {
+        flex: none;
+        width: 2rem;
+        height: 2.5rem;
+        color: #d99a20;
+      }
+    }
+
+    nav {
+      display: block;
+    }
+
+    hr {
+      margin: 0.4rem 0;
+    }
+
+    ul {
+      display: block;
+      margin: 0;
+      padding: 0;
+    }
+
+    li {
+      display: block;
+      margin: 0;
+      list-style: none;
+    }
+
+    a {
+      display: block;
+      padding: 0.3rem 0.5rem;
+      overflow: hidden;
+      border-radius: var(--pico-border-radius);
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      text-decoration: none;
+    }
+
+    a:hover {
+      background: color-mix(in srgb, var(--pico-primary) 8%, transparent);
+    }
+
+    .placeholder {
+      margin: 0;
+      padding: 0 0.5rem;
+    }
+  }
+
+  .browser-main {
+    grid-column: 2;
+    grid-row: 2;
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+    padding: 0;
+    overflow: hidden;
+  }
+
+  .browser-files {
+    flex: 1;
+    min-height: 0;
+    margin: 0;
+    padding-inline: var(--pico-spacing);
+    overflow: auto;
+  }
+
+  .browser-summary {
+    flex: none;
+    padding: 0.5rem var(--pico-spacing);
+    border-top: var(--pico-border-width) solid var(--pico-muted-border-color);
+    text-align: center;
+    font-size: 0.8em;
+    color: var(--pico-muted-color);
+    background: var(--pico-background-color);
+  }
+
+  .browser-search {
+    flex: none;
+    margin: 0;
+    padding-inline: var(--pico-spacing);
+  }
+
+  .search-empty {
+    margin-top: 3rem;
+    text-align: center;
+  }
+
+  .browser-page-files {
+    margin-bottom: 0;
+
+    thead th {
+      position: sticky;
+      top: 0;
+      z-index: 1;
+      background: var(--pico-background-color);
+    }
+
+    tbody tr:hover {
+      background-color: color-mix(in srgb, var(--pico-primary) 4%, transparent);
+    }
+
+    tbody tr:has(.action-select input:checked) {
+      background-color: color-mix(in srgb, var(--pico-primary) 8%, transparent);
+    }
+
+    th,
+    td {
+      padding: calc(var(--pico-spacing) / 2) 0.15rem;
+    }
+
+    a,
+    a:hover {
+      --pico-text-decoration: none !important;
+    }
+
+    a,
+    button {
+      margin: 0;
+      padding: 0;
+      border: 0;
+      background: transparent;
+    }
+
+    .name {
+      a {
+        display: block;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        max-width: max(12rem, calc(100vw - 38rem));
+        min-width: 12rem;
+        white-space: nowrap;
+        text-decoration: none;
+
+        &:hover {
+          --pico-text-decoration: underline !important;
+        }
+
+        &.directory {
+          color: var(--pico-muted-color);
+          font-size: 0.8em;
+        }
+      }
+
+      input {
+        width: 100%;
+        margin-inline: 0;
+        margin-block: calc(var(--pico-form-element-spacing-vertical) * -1) !important;
+      }
+    }
+
+    .size,
+    .time {
+      width: 2em;
+      text-align: right;
+      white-space: nowrap;
+    }
+
+    .action-bookmark,
+    .action-select,
+    .action-rename,
+    .action-download,
+    .file-icon {
+      width: 2em;
+      text-align: center;
+      padding-inline: 0.15rem;
+      white-space: nowrap;
+    }
+  }
+
+  @media (max-width: 48rem) {
+    .browser-shell {
+      grid-template-columns: minmax(0, 1fr);
+      grid-template-rows: auto minmax(0, 25%) minmax(0, 1fr);
+    }
+
+    .browser-shell>nav {
+      grid-column: 1;
+      grid-row: 1;
+    }
+
+    #browse-sidebar {
+      grid-column: 1;
+      grid-row: 2;
+    }
+
+    .browser-main {
+      grid-column: 1;
+      grid-row: 3;
+    }
+
+    .browser-search fieldset[role="search"] {
+      flex-wrap: wrap;
+    }
+
+    .browser-page-files .name a {
+      max-width: 60vw;
+    }
+  }
+</style>
+{% endblock %}

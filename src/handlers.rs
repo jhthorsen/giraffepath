@@ -24,6 +24,7 @@ pub fn routes(state: super::AppState) -> axum::Router {
     .route("/{username}/actions/{action}/", post(action::action_from_root))
     .route("/{username}/actions/{action}/{*file}", post(action::action))
     .route("/{username}/search", get(search::search))
+    .route("/{username}/bookmarks", get(bookmarks::sidebar))
     .route(
         "/{username}/bookmarks/{*file}",
         post(bookmarks::add).delete(bookmarks::remove),

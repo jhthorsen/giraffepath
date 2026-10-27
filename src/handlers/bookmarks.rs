@@ -6,6 +6,71 @@ pub struct BookmarkQuery {
     return_to: Option<String>,
 }
 
+#[derive(Template)]
+#[template(path = "bookmarks/sidebar.html")]
+pub struct Sidebar {
+    username: String,
+    common_locations: Vec<SidebarLocation>,
+    bookmarked_directories: Vec<SidebarLocation>,
+}
+
+pub struct SidebarLocation {
+    name: String,
+    rel_path: String,
+}
+
+pub async fn sidebar(
+    State(app): State<AppState>,
+    Path(_): Path<String>,
+    session: Session,
+    url: OriginalUri,
+) -> HttpResult {
+    let Ok(Some(username)) = session.get::<String>("username").await else {
+        return login(&url);
+    };
+
+    let ssh = app.ssh_connection_pool.open(&username, "web").await?;
+    let mut common_locations = Vec::new();
+    for name in [
+        "Desktop",
+        "Documents",
+        "Downloads",
+        "Music",
+        "Pictures",
+        "Videos",
+    ] {
+        if ssh
+            .stat(FsPath::new(name))
+            .await
+            .is_ok_and(|entry| entry.is_dir)
+        {
+            common_locations.push(SidebarLocation {
+                name: name.to_string(),
+                rel_path: name.to_string(),
+            });
+        }
+    }
+
+    let mut bookmarked_directories = Vec::new();
+    for rel_path in ssh.read_bookmarks().await.unwrap_or_default() {
+        if let Ok(entry) = ssh.stat(FsPath::new(&rel_path)).await
+            && entry.is_dir
+        {
+            bookmarked_directories.push(SidebarLocation {
+                name: entry.name,
+                rel_path,
+            });
+        }
+    }
+
+    let sidebar = Sidebar {
+        username,
+        common_locations,
+        bookmarked_directories,
+    };
+    Ok(Html(sidebar.render()?).into_response())
+}
+
 pub async fn add(
     State(app): State<AppState>,
     Path((_, rel_path)): Path<(String, String)>,

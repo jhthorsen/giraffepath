@@ -93,7 +93,7 @@
               <button type="button"
                 aria-label="{% if bookmarked_paths.contains(&file.rel_path) %}Remove bookmark for{% else %}Add bookmark for{% endif %} {{ file.name }}"
                 on:load
-                on:click="evt.preventDefault(); ctx.fetch(el.form.action, {method: '{% if bookmarked_paths.contains(&file.rel_path) %}DELETE{% else %}POST{% endif %}'}).then(() => ctx.fetch('/{{ username | urlencode }}/bookmarks?sidebar=true'))"><span
+                on:click="evt.preventDefault(); ctx.fetch(el.form.action, {method: '{% if bookmarked_paths.contains(&file.rel_path) %}DELETE{% else %}POST{% endif %}'}).then(response => { if (response?.ok) ctx.dispatch(document.getElementById('browse-sidebar'), 'refresh-bookmarks') })"><span
                   class="icon" aria-hidden="true">{% if bookmarked_paths.contains(&file.rel_path) %}&#xf02e;{% else
                   %}&#xf097;{% endif %}</span></button>
             </form>

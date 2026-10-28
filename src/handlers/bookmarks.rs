@@ -133,3 +133,35 @@ fn bookmark_return_url(username: &str, rel_path: &str, return_to: Option<&str>) 
         None => format!("/{}/browse", urlencoding::encode(username)),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sidebar_can_refresh_even_when_no_bookmarks_remain() {
+        for paths in [vec!["Documents/projects"], vec![]] {
+            let html = Sidebar {
+                username: "alice".into(),
+                common_locations: Vec::new(),
+                bookmarked_directories: paths
+                    .iter()
+                    .map(|path| SidebarLocation {
+                        name: "projects".into(),
+                        rel_path: (*path).into(),
+                    })
+                    .collect(),
+            }
+            .render()
+            .unwrap();
+
+            assert!(html.contains("on:load"));
+            assert!(
+                html.contains(
+                    "on:refresh-bookmarks=\"ctx.fetch('/alice/bookmarks?sidebar=true')\""
+                )
+            );
+            assert_eq!(html.contains(">projects</a>"), !paths.is_empty());
+        }
+    }
+}

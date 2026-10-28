@@ -9,7 +9,8 @@
     </ul>
   </nav>
   <aside id="browse-sidebar" data-swap="keep" data-src="/{{ username | urlencode }}/bookmarks?sidebar=true"
-    aria-label="Browse locations" on:load="ctx.fetch(el.dataset.src)">
+    aria-label="Browse locations" on:load="ctx.fetch(el.dataset.src)"
+    on:refresh-bookmarks="ctx.fetch(el.dataset.src)">
     {% include "partials/sidebar_brand.html" %}
     <p class="placeholder">Loading locations…</p>
   </aside>

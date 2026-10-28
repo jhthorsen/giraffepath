@@ -13,6 +13,15 @@ pub struct FileEntry {
 }
 
 impl FileEntry {
+    pub fn is_markdown(&self) -> bool {
+        !self.is_dir
+            && self.extension().is_some_and(|extension| {
+                ["md", "markdown", "mdown", "mkd", "mkdn", "mkdown"]
+                    .iter()
+                    .any(|known| extension.eq_ignore_ascii_case(known))
+            })
+    }
+
     pub fn extension(&self) -> Option<&str> {
         let ext = self.name.rsplit('.').next()?;
         if self.name.is_empty() || ext.len() >= self.name.len() - 1 {
@@ -156,6 +165,38 @@ fn calculate_rel_path(home: &Path, path: &Path) -> Option<String> {
 mod tests {
     use super::*;
     use std::path::PathBuf;
+
+    #[test]
+    fn markdown_extensions_are_case_insensitive_and_exclude_directories() {
+        for name in [
+            "README.md",
+            "notes.markdown",
+            "a.mdown",
+            "a.mkd",
+            "a.mkdn",
+            "a.mkdown",
+            "README.MD",
+            "notes.Markdown",
+        ] {
+            let mut file = FileEntry {
+                name: name.into(),
+                ..Default::default()
+            };
+            assert!(file.is_markdown(), "{name}");
+            file.is_dir = true;
+            assert!(!file.is_markdown(), "{name}");
+        }
+        for name in ["notes.txt", "README", "notes.mdx", "notes.md.txt", ""] {
+            assert!(
+                !FileEntry {
+                    name: name.into(),
+                    ..Default::default()
+                }
+                .is_markdown(),
+                "{name}"
+            );
+        }
+    }
 
     #[test]
     fn test_file_entry_extension() {

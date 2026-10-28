@@ -13,6 +13,7 @@ authors = [
 ]
 
 [dependencies]
+ammonia = "4"
 askama = "0.16.0"
 axum = { version = "0.8.9", features = ["macros", "multipart"] }
 base64 = "0.22.1"
@@ -20,6 +21,7 @@ chrono = { version = "0.4.44", features = ["serde"] }
 dotenv = "0.15.0"
 mime_guess = "2.0.5"
 oauth2 = "5.0.0"
+pulldown-cmark = "0.13"
 rand = "0.10.1"
 reqwest = { version = "0.12.28", features = ["json"] }
 serde = { version = "1.0.228", features = ["derive"] }

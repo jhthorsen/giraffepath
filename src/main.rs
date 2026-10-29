@@ -62,6 +62,7 @@ async fn main() {
         oauth_client,
         userinfo_url,
         data_dir,
+        office: app_state::Office::from_env(),
     };
 
     let routes = handlers::routes(state)

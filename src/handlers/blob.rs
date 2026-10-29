@@ -32,6 +32,10 @@ impl Page {
             .rsplit_once('/')
             .map_or("", |(parent, _)| parent)
     }
+
+    fn uses_office_preview(&self) -> bool {
+        super::office::handles_preview(&self.file)
+    }
 }
 
 pub async fn get(
@@ -115,6 +119,17 @@ mod tests {
         assert!(!html.contains("javascript:"));
         assert!(!html.contains("style=\"color:red\""));
         assert!(html.contains("Safe text"));
+    }
+
+    #[test]
+    fn office_preview_escapes_document_names_and_does_not_render_binary_source() {
+        let name = "</script><script>alert('bad')</script>.odt";
+        for csr in [false, true] {
+            let html = preview(name, "untrusted-source-marker", csr);
+            assert!(!html.contains(name));
+            assert!(!html.contains("<script>alert('bad')</script>"));
+            assert!(!html.contains("untrusted-source-marker"));
+        }
     }
 
     #[test]

@@ -39,3 +39,5 @@ tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 urlencoding = "2.1.3"
 argon2 = "0.5.3"
+jsonwebtoken = "9"
+sha2 = "0.10"

@@ -111,6 +111,15 @@ pub(crate) async fn get_or_create_csrf_token(
     }
 }
 
+/// Serializes JSON for embedding in a script without allowing HTML markup or closing tags.
+pub(crate) fn script_json(value: &serde_json::Value) -> String {
+    value
+        .to_string()
+        .replace('<', "\\u003c")
+        .replace('>', "\\u003e")
+        .replace('&', "\\u0026")
+}
+
 pub async fn get_username_from_session(
     session: &Session,
     username: &str,
@@ -171,6 +180,22 @@ mod tests {
                 .await
                 .unwrap(),
             token
+        );
+    }
+
+    #[test]
+    fn script_json_escapes_script_sensitive_characters_and_round_trips() {
+        let value = serde_json::json!({
+            "value": "</script><script>alert('&')</script>"
+        });
+        let encoded = script_json(&value);
+
+        assert!(!encoded.contains('<'));
+        assert!(!encoded.contains('>'));
+        assert!(!encoded.contains('&'));
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&encoded).unwrap(),
+            value
         );
     }
 

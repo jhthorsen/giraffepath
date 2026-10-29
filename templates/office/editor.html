@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy"
+    content="script-src 'nonce-{{ ctx.nonce }}'; object-src 'none'; base-uri 'none'">
+  <title>{{ name }} - Office - GiraffePath</title>
+  <style>
+    html,
+    body {
+      margin: 0;
+      height: 100%;
+      font: 14px system-ui;
+    }
+
+    body {
+      display: flex;
+      flex-direction: column;
+    }
+
+    #editor_container {
+      flex: 1;
+      min-height: 0;
+    }
+  </style>
+</head>
+
+<body>
+  <div id="editor_container">
+    <div id="office_editor"></div>
+  </div>
+  <script nonce="{{ ctx.nonce }}" src="{{ api_url }}"></script>
+  <script nonce="{{ ctx.nonce }}">
+    (() => {
+      const editor = new DocsAPI.DocEditor('office_editor', {{config | safe }});
+      window.addEventListener('pagehide', () => editor.destroyEditor(), {once: true});
+    })();
+  </script>
+</body>
+
+</html>

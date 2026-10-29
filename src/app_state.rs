@@ -1,3 +1,4 @@
+use crate::helpers::env_or;
 use argon2::{Argon2, Params, PasswordHash, PasswordVerifier};
 use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
@@ -8,6 +9,45 @@ pub struct AppState {
     pub oauth_client: crate::oidc::BasicClient,
     pub ssh_connection_pool: crate::models::ssh::SshConnectionPool,
     pub userinfo_url: String,
+    pub office: Office,
+}
+
+#[derive(Clone)]
+pub struct Office {
+    pub client: reqwest::Client,
+    pub document_server_secret: Option<String>,
+    pub document_server_url: reqwest::Url,
+    pub internal_url: reqwest::Url,
+}
+
+impl Office {
+    pub fn from_env() -> Self {
+        let document_server_url = env_or(
+            "GIRAFFEPATH_DOCUMENT_SERVER_URL",
+            "https://office.local:443/",
+        );
+        let internal_url = env_or(
+            "GIRAFFEPATH_INTERNAL_URL",
+            &format!(
+                "http://host.containers.internal:{}/",
+                env_or("PORT", "3000")
+            ),
+        );
+
+        Self {
+            document_server_secret: Some(env_or("GIRAFFEPATH_DOCUMENT_SERVER_JWT", ""))
+                .filter(|secret| !secret.trim().is_empty()),
+            document_server_url: reqwest::Url::parse(&document_server_url)
+                .expect("A valid GIRAFFEPATH_DOCUMENT_SERVER_URL"),
+            internal_url: reqwest::Url::parse(&internal_url)
+                .expect("A valid GIRAFFEPATH_INTERNAL_URL"),
+            client: reqwest::Client::builder()
+                .redirect(reqwest::redirect::Policy::none())
+                .timeout(std::time::Duration::from_secs(120))
+                .build()
+                .expect("A valid http client from defaults"),
+        }
+    }
 }
 
 impl AppState {

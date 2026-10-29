@@ -5,6 +5,7 @@ mod auth;
 mod blob;
 mod bookmarks;
 mod browse;
+mod office;
 mod raw;
 mod search;
 mod static_files;
@@ -19,6 +20,8 @@ pub fn routes(state: super::AppState) -> axum::Router {
     .route("/auth/callback", get(auth::callback))
     .route("/auth/login", get(auth::login))
     .route("/auth/logout", get(auth::logout))
+    .route("/office/callback", post(office::callback))
+    .route("/office/file", get(office::file))
     .route("/{username}", get(browse::browse_from_root))
     .route("/{username}/", get(browse::browse_from_root))
     .route("/{username}/actions/{action}", post(action::action_from_root))
@@ -36,6 +39,7 @@ pub fn routes(state: super::AppState) -> axum::Router {
     .route("/{username}/browse/", get(browse::browse_from_root))
     .route("/{username}/browse/{*file}", get(browse::browse))
     .route("/{username}/blob/{*file}", get(blob::get))
+    .route("/{username}/office/{*file}", get(office::editor))
     .route("/{username}/raw/{*file}", get(raw::get))
     .route("/webdav", any(webdav::serve_from_root))
     .route("/webdav/", any(webdav::serve_from_root))

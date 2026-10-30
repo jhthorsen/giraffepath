@@ -1,4 +1,6 @@
 {% extends "layouts/browser.html" %}
+
+{% block title %}Browse /{{ rel_dir }} ({{ username }}){% endblock %}
 {% import "partials/file_icon.html" as macros %}
 {% macro browser_action_button(name, shortcut) %}
 <button type="button" disabled class="link browser-action-{{ name }}" aria-label="{{ name | capitalize }} 0 files"

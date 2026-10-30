@@ -1,5 +1,7 @@
 {% extends "layouts/browser.html" %}
 
+{% block title %}{{ file.name }} - Preview ({{ username }}){% endblock %}
+
 {% block nav_items %}
 <li><a class="browser-search-link" href="/{{ username | urlencode }}/browse/{{ self.parent_directory() | urlencode }}"
     aria-label="Go to parent directory" title="Go to parent directory"><span class="icon"

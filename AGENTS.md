@@ -26,4 +26,5 @@
 
 ## Rust validation
 
+- Order public functions (including restricted `pub(...)` functions) before private functions, alphabetically by name within each group. Apply the same ordering within `impl` blocks and test modules; keep attributes and documentation attached to their functions.
 - After Rust changes, run `cargo fmt --edition 2024` and `cargo clippy --all-targets --edition 2024`.

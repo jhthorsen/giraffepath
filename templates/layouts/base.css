@@ -113,11 +113,20 @@ td {
 
 nav {
 
+  li {
+    --pico-nav-element-spacing-horizontal: 0.3rem;
+  }
+
   button,
   [type="button"],
   [type="submit"] {
     margin-bottom: 0;
     padding: calc(var(--pico-nav-link-spacing-vertical) - var(--pico-border-width) * 2) var(--pico-nav-link-spacing-horizontal);
+  }
+
+  details.dropdown,
+  fieldset[role="group"] {
+    margin: 0;
   }
 }
 
@@ -131,15 +140,23 @@ details.dropdown {
     --pico-form-element-spacing-vertical: var(--form-element-spacing-vertical-small);
     --pico-form-element-spacing-horizontal: var(--form-element-spacing-horizontal-small);
   }
+
+  fieldset:last-child {
+    margin-bottom: 0;
+  }
 }
 
-details.dropdown.simple {
+nav details.dropdown.simple {
   width: fit-content;
 
-  >summary {
+  >summary:not([role]) {
     --pico-form-element-spacing-vertical: 0.3em;
     --pico-form-element-spacing-horizontal: 0.5em;
+    background: transparent;
     margin-block: calc(var(--pico-form-element-spacing-vertical) * -0.5);
+    height: auto;
+    padding: 0;
+    border: 0;
 
     &::after {
       display: none;

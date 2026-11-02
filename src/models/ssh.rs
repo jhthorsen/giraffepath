@@ -589,6 +589,18 @@ impl SshCommander {
     }
 
     #[rustfmt::skip]
+    pub async fn stat_entry(&self, rel_path: &Path) -> Result<FileEntry> {
+        let rel_path = clean_path(rel_path);
+        if self.check_access(&rel_path, Access::ReadDir).is_err() {
+            self.check_access(&rel_path, Access::ReadFile)?;
+        }
+
+        let (tx, rx) = oneshot::channel();
+        self.tx.send(SshCommand::Stat { rel_path: rel_path.to_path_buf(), respond_to: tx }).await?;
+        rx.await.map_err(|_| Error::Ssh("Failed to receive Stat".into()))?
+    }
+
+    #[rustfmt::skip]
     pub async fn stat_file(&self, rel_path: &Path) -> Result<FileEntry> {
         let rel_path = clean_path(rel_path);
         self.check_access(&rel_path, Access::ReadFile)?;

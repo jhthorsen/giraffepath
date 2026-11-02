@@ -68,6 +68,14 @@ A web-based file browser and WebDAV server over SSH/SFTP, with OIDC authenticati
 
 Set `GIRAFFEPATH_MAX_UPLOAD_BYTES` to configure the maximum size of browser and WebDAV uploads, in bytes. It defaults to `1000000000` (1 GB); the value is read once when the first upload is handled.
 
+## Text editor
+
+Text files up to 2 MiB open in an editor (Markdown has a **Preview** link). Save with **Save** or Ctrl/Cmd+S.
+Files are decoded as UTF-8, falling back to Windows-1252; other Japanese encodings can be chosen in the options
+menu. Saves keep the BOM, consistent line endings and the final newline; mixed line endings become LF. The last
+save wins. Binary, oversized and unknown files show a download page instead. Read-only ACLs give a read-only view.
+CodeJar and Prism are vendored locally; see `static/EDITOR-DEPENDENCIES.md`.
+
 ## Trash
 
 Deleting a file moves it to the remote user's home trash, `~/.local/share/Trash`, following the [FreeDesktop.org Trash specification](https://specifications.freedesktop.org/trash-spec/latest/): the file goes to `files/<id>` and its metadata to `info/<id>.trashinfo`, with a percent-encoded `Path=` and a `DeletionDate=` timestamp. Items trashed by other tools using that layout appear in the Trash page and can be restored or deleted permanently, and items trashed here appear in their trash.

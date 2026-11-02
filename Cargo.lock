@@ -613,6 +613,7 @@ dependencies = [
  "base64",
  "chrono",
  "dotenv",
+ "encoding_rs",
  "futures-util",
  "jsonwebtoken",
  "mime_guess",

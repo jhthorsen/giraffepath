@@ -56,7 +56,6 @@ impl ErrorPresentation {
 }
 
 impl ErrorTemplate {
-    #[cfg(test)]
     pub(crate) fn status_code(&self) -> StatusCode {
         self.status
     }

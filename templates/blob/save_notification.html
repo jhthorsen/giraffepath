@@ -1,0 +1,5 @@
+<span id="text_line_endings">{{ line_endings.label() }}</span>
+<span hidden data-swap="append:#notifications" on:load="
+  ctx.dispatch(document, 'notification:dismiss', {id: 'request_error'});
+  ctx.dispatch(document, 'notification:show', {id: 'text_saved', text: 'Saved', timeout: 3000});
+  el.remove()"></span>

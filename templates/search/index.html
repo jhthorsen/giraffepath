@@ -1,11 +1,13 @@
 {% extends "layouts/browser.html" %}
 {% import "partials/file_icon.html" as macros %}
 
-{% block title %}Search{% if !query.is_empty() %}: {{ query }}{% endif %} in /{{ directory }} ({{ username }}){% endblock %}
+{% block title %}Search{% if !query.is_empty() %}: {{ query }}{% endif %} in /{{ directory }}
+({{ username }}){% endblock %}
 
 {% block nav_items %}
-<li><a class="browser-search-link" href="/{{ username | urlencode }}/browse/{{ directory | urlencode }}"
-    aria-label="Browse directory" title="Browse directory"><span class="icon" aria-hidden="true">&#xf07b;</span></a>
+<li><a class="browser-search-link browser-action-parent"
+    href="/{{ username | urlencode }}/browse/{{ directory | urlencode }}" aria-label="Browse directory"
+    title="Browse directory"><span class="icon" aria-hidden="true">&#xf00d;</span></a>
 </li>
 {% endblock %}
 

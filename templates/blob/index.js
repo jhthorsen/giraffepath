@@ -14,24 +14,6 @@ function handleBlobPageEscape(_el, evt) {
 }
 
 /**
- * @param {HTMLElement} $code_block Code element with data-ext and data-mime attributes.
- * @returns {Promise<void>}
- */
-async function highlightBlobSourceCode($code_block) {
-  try {
-    const {codeToHtml, bundledLanguages} = await import('https://esm.sh/shiki@1.0.0')
-    const ext = $code_block.dataset.ext
-    const mime = $code_block.dataset.mime.replace(/x-/, '')
-    const lang = mime in bundledLanguages ? mime : ext in bundledLanguages ? ext : 'plaintext'
-    const theme = 'tokyo-night'
-    const $pre = $code_block.closest('pre') || $code_block
-    $pre.outerHTML = await codeToHtml($code_block.innerText, {lang, theme})
-  } catch (err) {
-    console.error($code_block, err)
-  }
-}
-
-/**
  * @param {HTMLAudioElement} $audio Audio element beside the visualization canvas.
  * @returns {number} Interval ID to clear when playback pauses or ends.
  */

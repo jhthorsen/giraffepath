@@ -5,6 +5,7 @@
 - GiraffePath is a Rust 2024 web application providing a file browser and WebDAV server over SSH/SFTP, with OIDC authentication.
 - Rust source lives in `src/`, HTML templates in `templates/`, and static assets in `static/`.
 - This project is not in production. Backward compatibility is not a concern; change APIs, data formats, routes, and configuration freely without migrations or compatibility shims.
+- Commit directly to the `main` branch when asked; do not create a feature branch first. Never push `main` (or any branch) without explicit permission.
 
 ## Setup and validation
 
@@ -43,7 +44,7 @@
 - Do not load JavaScript from external hosts. Download and bundle JavaScript dependencies locally; dependencies must use the MIT license.
 - Do not use const or let in the global scope of a template <script>; use them inside functions or other scopes.
 - Avoid adding state to window or document. Global functions needed by template event handlers are fine.
-- Do not insert untrusted values with innerHTML; use textContent or create DOM nodes instead.
+- Do not insert untrusted values with innerHTML; use textContent or create DOM nodes instead. Exception: HTML from a vendored library that escapes its input, such as `Prism.highlight()`, may be assigned to innerHTML.
 - Keep functions to 100 lines or fewer, including callbacks and plugin init functions. Refactor functions longer than 100 lines; functions must never exceed 200 lines.
 - Order JavaScript function declarations alphabetically by name, with functions whose names start with `on` first.
 

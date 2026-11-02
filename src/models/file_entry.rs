@@ -51,6 +51,45 @@ impl FileEntry {
         self.name.starts_with('.')
     }
 
+    /// Whether the file should open in the text editor, regardless of size or encoding.
+    /// Detection does not depend on which syntax-highlighting grammars are installed.
+    pub fn is_text(&self) -> bool {
+        if self.is_dir {
+            return false;
+        }
+        if self.is_markdown() || (!self.name.is_empty() && self.extension().is_none()) {
+            return true;
+        }
+        let mime = self.guess_mime();
+        mime.type_() == "text"
+            || (mime.type_() == "application"
+                && (mime
+                    .suffix()
+                    .is_some_and(|suffix| matches!(suffix.as_str(), "json" | "xml"))
+                    || matches!(
+                        mime.subtype().as_str(),
+                        "json"
+                            | "json5"
+                            | "xml"
+                            | "javascript"
+                            | "ecmascript"
+                            | "x-javascript"
+                            | "x-perl"
+                            | "x-sql"
+                            | "sql"
+                            | "x-sh"
+                            | "x-shellscript"
+                            | "x-httpd-php"
+                            | "x-troff"
+                            | "x-tcl"
+                            | "x-csh"
+                            | "x-python"
+                            | "x-ruby"
+                            | "toml"
+                            | "yaml"
+                    )))
+    }
+
     pub fn mtime_http(&self) -> String {
         let dt = self
             .mtime

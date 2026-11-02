@@ -160,7 +160,7 @@
     overflow: hidden;
   }
 
-  .browser-shell:has(.office-preview) {
+  .browser-shell:has(.office-preview, .text-page) {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: auto minmax(0, 1fr);
 
@@ -334,6 +334,26 @@
     .browser-page-files .name a {
       max-width: 60vw;
     }
+  }
+
+  .browser-action-trash .icon {
+    color: var(--pico-del-color);
+  }
+
+  .browser-action-edit,
+  .browser-action-save:not(:disabled) {
+    .icon {
+      color: var(--pico-ins-color);
+    }
+  }
+
+  .browser-action-parent .icon {
+    font-size: 0.8em;
+    color: var(--pico-muted-color);
+  }
+
+  .browser-action-preview .icon {
+    color: var(--pico-primary);
   }
 </style>
 {% endblock %}

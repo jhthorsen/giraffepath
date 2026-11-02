@@ -1,0 +1,204 @@
+{% extends "layouts/browser.html" %}
+
+{% block title %}{{ file.name }} - Text editor ({{ username }}){% endblock %}
+
+{% block nav_items %}
+<li>
+  <button type="submit" id="text_save" class="browser-action-save" form="text_save_form" disabled
+    aria-label="Save {{ file.name }}" title="Save"><span class="icon" aria-hidden="true">&#xf0c7;</span></button>
+</li>
+<li>
+  <details class="dropdown simple text-options">
+    <summary aria-label="Editor options" title="Editor options"><span class="icon" aria-hidden="true">&#xf142;</span>
+    </summary>
+    <ul dir="rtl">
+      <li>
+        <form id="text_encoding_form" method="get" data-confirm=""
+          action="/{{ username | urlencode }}/blob/{{ file.rel_path | urlencode }}" on:load
+          on:change="el.requestSubmit(); el.reset()">
+          <fieldset id="text_encoding_options" style="text-align:right">
+            <legend class="offscreen">Encoding</legend>
+            <label><input type="radio" name="encoding" value="utf-8"
+                {% if encoding.label()=="utf-8" %}checked{% endif %}> UTF-8</label>
+            <label><input type="radio" name="encoding" value="windows-1252"
+                {% if encoding.label()=="windows-1252" %}checked{% endif %}> Windows-1252</label>
+            <label><input type="radio" name="encoding" value="shift_jis"
+                {% if encoding.label()=="shift_jis" %}checked{% endif %}> Shift_JIS (CP932)</label>
+            <label><input type="radio" name="encoding" value="iso-2022-jp"
+                {% if encoding.label()=="iso-2022-jp" %}checked{% endif %}> ISO-2022-JP</label>
+            <label><input type="radio" name="encoding" value="euc-jp"
+                {% if encoding.label()=="euc-jp" %}checked{% endif %}> EUC-JP</label>
+          </fieldset>
+        </form>
+      </li>
+    </ul>
+  </details>
+</li>
+{% if file.is_markdown() %}
+<li><a class="browser-action-preview"
+    href="/{{ username | urlencode }}/blob/{{ file.rel_path | urlencode }}?preview=true"
+    aria-label="Preview {{ file.name }}" title="Preview"><span class="icon" aria-hidden="true">&#xf06e;</span></a></li>
+{% endif %}
+<li><a href="/{{ username | urlencode }}/raw/{{ file.rel_path | urlencode }}?dl=true" download
+    aria-label="Download {{ file.name }}" title="Download"><span class="icon" aria-hidden="true">&#xf019;</span></a>
+</li>
+<li><a class="browser-search-link browser-action-parent"
+    href="/{{ username | urlencode }}/browse/{{ self.parent_directory() | urlencode }}"
+    aria-label="Go to parent directory" title="Go to parent directory"><span class="icon"
+      aria-hidden="true">&#xf00d;</span></a></li>
+{% endblock %}
+
+{% block browser_content %}
+<main class="text-page">
+  <form id="text_save_form" method="post" data-history="none"
+    action="/{{ username | urlencode }}/blob/{{ file.rel_path | urlencode }}" on:load="startTextEditor(el, ctx)">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="hidden" name="name" value="{{ file.name }}">
+    <input type="hidden" name="encoding" value="{{ encoding.label() }}">
+    <textarea name="source" {% if !editable %}readonly{% endif %}
+      style="width:100%;height:calc(100vh - 4.5rem)">{{ source }}</textarea>
+    <div class="text-line-numbers" aria-hidden="true" hidden></div>
+    <pre id="text_editor" class="text-editor" hidden on:load data-kbd="ctrl+s,meta+s:onTextSaveKey"></pre>
+  </form>
+  <footer class="status-bar">
+    <span>{% if !editable %}Read-only · {% endif %}{{ encoding.label() }} ·
+      <span id="text_line_endings">{{ line_endings.label() }}</span> ·
+      <span id="text_language">Plain text</span></span>
+  </footer>
+  {% if let Some(warning) = encoding_warning %}
+  <span hidden data-encoding-warning="{{ warning }}" on:load="
+    ctx.dispatch(document, 'notification:show', {id: 'text_encoding_warning', text: el.dataset.encodingWarning, timeout: 0});
+    el.remove()"></span>
+  {% endif %}
+  <noscript>JavaScript is required to edit text files. Use Download instead.</noscript>
+</main>
+
+<script nonce="{{ ctx.nonce }}">
+  {% include "blob/editor.js" %}
+</script>
+
+<style nonce="{{ ctx.nonce }}">
+  .text-page {
+
+    /* The form scrolls, so the gutter moves with the code without syncing scroll events. */
+    >#text_save_form {
+      display: flex;
+      flex: 1;
+      min-height: 0;
+      align-items: flex-start;
+      overflow: auto;
+      font: 14px/1.6 ui-monospace, SFMono-Regular, Consolas, monospace;
+      background: var(--pico-background-color);
+
+      >[hidden] {
+        display: none;
+      }
+    }
+  }
+
+  .text-line-numbers {
+    position: sticky;
+    left: 0;
+    min-height: 100%;
+    padding: 1rem 0.5rem;
+    white-space: pre;
+    text-align: right;
+    color: var(--pico-muted-color);
+    background: var(--pico-background-color);
+    border-right: var(--pico-border-width) solid var(--pico-muted-border-color);
+    user-select: none;
+  }
+
+  .text-editor {
+    flex: 1;
+    min-width: max-content;
+    min-height: 100%;
+    margin: 0;
+    padding: 1rem;
+    border-radius: 0;
+    font: inherit;
+    tab-size: 4;
+    color: var(--pico-color);
+    background: none;
+    /* Override CodeJar's inline styles: wrapped lines would no longer match the gutter. */
+    white-space: pre !important;
+    overflow: visible !important;
+
+    .token {
+
+      &.comment,
+      &.prolog,
+      &.doctype {
+        color: var(--pico-muted-color);
+      }
+
+      &.keyword,
+      &.tag,
+      &.boolean {
+        color: #b444b4;
+      }
+
+      &.string,
+      &.attr-value,
+      &.char {
+        color: #27804b;
+      }
+
+      &.number,
+      &.constant {
+        color: #b65c16;
+      }
+
+      &.function,
+      &.class-name,
+      &.selector {
+        color: #247da8;
+      }
+
+      &.operator,
+      &.punctuation {
+        color: var(--pico-muted-color);
+      }
+
+      &.bold {
+        font-weight: bold;
+      }
+
+      &.italic {
+        font-style: italic;
+      }
+    }
+  }
+
+  @media (prefers-color-scheme: dark) {
+
+    .text-editor {
+      .token {
+
+        &.keyword,
+        &.tag,
+        &.boolean {
+          color: #df9bdf;
+        }
+
+        &.string,
+        &.attr-value,
+        &.char {
+          color: #87ce9c;
+        }
+
+        &.number,
+        &.constant {
+          color: #edb079;
+        }
+
+        &.function,
+        &.class-name,
+        &.selector {
+          color: #7fc7e9;
+        }
+      }
+    }
+  }
+</style>
+{% endblock %}

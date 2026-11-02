@@ -3,9 +3,17 @@
 {% block title %}{{ file.name }} - Preview ({{ username }}){% endblock %}
 
 {% block nav_items %}
-<li><a class="browser-search-link" href="/{{ username | urlencode }}/browse/{{ self.parent_directory() | urlencode }}"
+{% if self.can_edit_text() %}
+<li><a class="browser-action-edit" href="/{{ username | urlencode }}/blob/{{ file.rel_path | urlencode }}"
+    aria-label="Edit {{ file.name }}" title="Edit"><span class="icon" aria-hidden="true">&#xf044;</span></a></li>
+{% endif %}
+<li><a href="/{{ username | urlencode }}/raw/{{ file.rel_path | urlencode }}?dl=true" download
+    aria-label="Download {{ file.name }}" title="Download"><span class="icon" aria-hidden="true">&#xf019;</span></a>
+</li>
+<li><a class="browser-search-link browser-action-parent"
+    href="/{{ username | urlencode }}/browse/{{ self.parent_directory() | urlencode }}"
     aria-label="Go to parent directory" title="Go to parent directory"><span class="icon"
-      aria-hidden="true">&#xf062;</span></a></li>
+      aria-hidden="true">&#xf00d;</span></a></li>
 {% endblock %}
 
 {% block browser_content %}
@@ -15,7 +23,30 @@
   </header>
 
   {% set mime = file.guess_mime() %}
-  {% if file.is_markdown() %}
+  {% if download %}
+  <section class="download-preview" aria-label="File download">
+    <span class="icon" aria-hidden="true">&#xf019;</span>
+    <h2>{{ file.name }}</h2>
+    <p>This file can’t be previewed here. Download it to view or edit it on your device.</p>
+    <dl>
+      <div>
+        <dt>Size</dt>
+        <dd>{{ file.size_human() }}</dd>
+      </div>
+      <div>
+        <dt>Type</dt>
+        <dd>{{ mime }}</dd>
+      </div>
+      {% if file.mtime.is_some() %}<div>
+        <dt>Modified</dt>
+        <dd>{{ file.mtime_human() }}</dd>
+      </div>{% endif %}
+    </dl>
+    <a role="button" href="/{{ username | urlencode }}/raw/{{ file.rel_path | urlencode }}?dl=true" download>
+      Download {{ file.name }}
+    </a>
+  </section>
+  {% else if file.is_markdown() %}
   <section class="markdown-preview" aria-label="Markdown preview">{{ self.markdown_html() | safe }}</section>
   {% else if mime.type_() == "image" %}
   <label class="media-wrapper">
@@ -44,9 +75,6 @@
   {% else if self.uses_office_preview() %}
   <iframe class="office-preview" src="/{{ username | urlencode }}/office/{{ file.rel_path | urlencode }}"
     title="Office editor for {{ file.name }}" referrerpolicy="no-referrer"></iframe>
-  {% else if !content.is_empty() %}
-  <pre><code data-ext="{{ file.extension().unwrap_or("") }}" data-mime="{{ mime.subtype() }}"
-    on:load="highlightBlobSourceCode(el)">{{ content }}</code></pre>
   {% else %}
   <em>Can't display {{ mime }}.</em>
   {% endif %}
@@ -60,6 +88,42 @@
 <style nonce="{{ ctx.nonce }}">
   .browser-shell>main.blob-page {
     overflow: auto;
+
+    .download-preview {
+      width: min(100%, 42rem);
+      margin: auto;
+      padding: 2rem;
+      text-align: center;
+      overflow-wrap: anywhere;
+
+      >.icon {
+        font-size: 3rem;
+        color: var(--pico-muted-color);
+      }
+
+      h2 {
+        margin-top: 1rem;
+      }
+
+      dl {
+        text-align: left;
+        margin: 1.5rem auto;
+
+        >div {
+          display: grid;
+          grid-template-columns: 6rem minmax(0, 1fr);
+          gap: 1rem;
+        }
+
+        dt {
+          font-weight: bold;
+        }
+
+        dd {
+          margin: 0 0 0.5rem;
+        }
+      }
+    }
 
     .media-wrapper {
       max-width: 100%;

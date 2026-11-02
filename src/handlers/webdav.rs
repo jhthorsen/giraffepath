@@ -2,7 +2,7 @@ use crate::helpers::*;
 use crate::models::ssh::SshCommander;
 use axum::body::Bytes;
 use axum::http::{HeaderMap, Method, StatusCode, header};
-use std::path::PathBuf;
+use std::path::{Path as FsPath, PathBuf};
 
 type DavResult = Result<Response, Response>;
 
@@ -27,7 +27,9 @@ fn destination(headers: &HeaderMap) -> Option<String> {
     let rel = dest
         .find("/webdav/")
         .map(|pos| &dest[pos + "/webdav/".len()..])?;
-    Some(urlencoding::decode(rel).ok()?.into_owned())
+    let dest = urlencoding::decode(rel).ok()?.into_owned();
+    valid_path(FsPath::new(&dest)).ok()?;
+    Some(dest)
 }
 
 async fn respond_to_copy(ssh: &SshCommander, headers: &HeaderMap, rel_path: &str) -> DavResult {
@@ -194,6 +196,12 @@ pub async fn serve(
     headers: HeaderMap,
     body: Bytes,
 ) -> DavResult {
+    if !rel_path.is_empty() {
+        valid_path(FsPath::new(&rel_path)).map_err(IntoResponse::into_response)?;
+    } else if !matches!(method.as_str(), "OPTIONS" | "GET" | "HEAD" | "PROPFIND") {
+        return Err((StatusCode::BAD_REQUEST, "Invalid path").into_response());
+    }
+
     if method.as_str() == "OPTIONS" {
         let dav = (header::HeaderName::from_static("dav"), "1, 2");
         let allow = (

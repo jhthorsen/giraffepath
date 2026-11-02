@@ -15,14 +15,15 @@ pub struct Page {
 
 pub async fn browse(
     State(app): State<AppState>,
-    Path((_, rel_dir)): Path<(String, String)>,
+    Path((username, rel_dir)): Path<(String, String)>,
     ctx: RequestContext,
     session: Session,
     url: OriginalUri,
 ) -> HttpResult {
-    let Ok(Some(username)) = session.get::<String>("username").await else {
-        return login(&url);
-    };
+    let username = get_username_from_session(&session, &username, &url).await?;
+    if !rel_dir.is_empty() {
+        valid_path(PathBuf::from(&rel_dir).as_path())?;
+    }
 
     let ssh = app.ssh_connection_pool.open(&username, "web").await?;
     let bookmarks = ssh.read_bookmarks().await.unwrap_or_default();

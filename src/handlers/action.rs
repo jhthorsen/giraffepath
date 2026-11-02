@@ -22,22 +22,54 @@ pub struct ActionForm {
 
 pub async fn action(
     State(app): State<AppState>,
-    Path((_, action, rel_dir)): Path<(String, ActionFormAction, String)>,
+    Path((username, action, rel_dir)): Path<(String, ActionFormAction, String)>,
     ctx: RequestContext,
     session: Session,
     url: OriginalUri,
     QsForm(form): QsForm<ActionForm>,
 ) -> HttpResult {
-    let Ok(Some(username)) = session.get::<String>("username").await else {
-        return login(&url);
-    };
+    let username = get_username_from_session(&session, &username, &url).await?;
+    if !rel_dir.is_empty() {
+        valid_path(PathBuf::from(&rel_dir).as_path())?;
+    }
 
     if !matches!(&action, ActionFormAction::Trash) && form.id.len() != form.name.len() {
         return Err(err(StatusCode::BAD_REQUEST, "Mismatch between id and name"));
     }
 
-    let ssh = app.ssh_connection_pool.open(&username, "web").await?;
     let rel_path = PathBuf::from(&rel_dir);
+    match &action {
+        ActionFormAction::Copy | ActionFormAction::MoveTo => {
+            for (id, name) in form.id.iter().zip(&form.name) {
+                valid_path(PathBuf::from(id).as_path())?;
+                valid_path(PathBuf::from(name).as_path())?;
+            }
+        }
+        ActionFormAction::MakeDir => {
+            for name in &form.name {
+                valid_path(&rel_path.join(name))?;
+            }
+        }
+        ActionFormAction::Restore => {
+            for id in &form.id {
+                valid_path(PathBuf::from(id).as_path())?;
+            }
+        }
+        ActionFormAction::Trash => {
+            for id in &form.id {
+                let path = PathBuf::from(id);
+                valid_path(&path)?;
+                if path.parent() != Some(rel_path.as_path()) {
+                    return Err(err(
+                        StatusCode::BAD_REQUEST,
+                        "Trash path is outside the current directory",
+                    ));
+                }
+            }
+        }
+    }
+
+    let ssh = app.ssh_connection_pool.open(&username, "web").await?;
     match action {
         ActionFormAction::Copy => {
             for (id, name) in form.id.iter().zip(&form.name) {
@@ -64,12 +96,6 @@ pub async fn action(
         ActionFormAction::Trash => {
             for id in &form.id {
                 let path = PathBuf::from(id);
-                if path.parent() != Some(rel_path.as_path()) {
-                    return Err(err(
-                        StatusCode::BAD_REQUEST,
-                        "Trash path is outside the current directory",
-                    ));
-                }
                 ssh.send_to_trash(&path).await?;
             }
         }

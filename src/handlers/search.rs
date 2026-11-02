@@ -33,30 +33,25 @@ pub struct SearchResult {
 
 pub async fn search(
     State(app): State<AppState>,
+    Path(username): Path<String>,
     Query(params): Query<SearchQuery>,
     ctx: RequestContext,
     session: Session,
     url: OriginalUri,
 ) -> HttpResult {
-    let Ok(Some(username)) = session.get::<String>("username").await else {
-        return login(&url);
-    };
+    let username = get_username_from_session(&session, &username, &url).await?;
 
-    let directory = params
+    let raw_directory = params
         .directory
         .unwrap_or_default()
         .chars()
         .take(4096)
         .collect::<String>();
-    let directory = directory.trim_end_matches('/').to_string();
-    let directory_path = FsPath::new(&directory);
-    if directory_path.is_absolute()
-        || directory_path
-            .components()
-            .any(|part| !matches!(part, std::path::Component::Normal(_)))
-    {
-        return Ok(err(StatusCode::BAD_REQUEST, "Invalid search directory").into_response());
+    if !raw_directory.is_empty() {
+        valid_path(FsPath::new(&raw_directory))
+            .map_err(|_| err(StatusCode::BAD_REQUEST, "Invalid search directory"))?;
     }
+    let directory = raw_directory.trim_end_matches('/').to_string();
 
     let query = params
         .q
@@ -88,12 +83,7 @@ pub async fn search(
             .into_iter()
             .filter_map(|path| {
                 let path_buf = FsPath::new(path);
-                if path.is_empty()
-                    || path_buf.is_absolute()
-                    || !path_buf
-                        .components()
-                        .all(|part| matches!(part, std::path::Component::Normal(_)))
-                {
+                if valid_path(path_buf).is_err() {
                     return None;
                 }
                 let score = fuzzy_score_path(&query, path)?;

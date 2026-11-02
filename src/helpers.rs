@@ -13,12 +13,18 @@ pub use tower_sessions::Session;
 
 pub type HttpResult = Result<Response, ErrorTemplate>;
 
-#[derive(Template)]
+#[derive(Debug, Template)]
 #[template(path = "error.html")]
 pub struct ErrorTemplate {
     friendly: String,
     redirect: Option<String>,
     status: StatusCode,
+}
+
+impl ErrorTemplate {
+    pub(crate) fn status_code(&self) -> StatusCode {
+        self.status
+    }
 }
 
 pub fn err(status: StatusCode, friendly: &str) -> ErrorTemplate {
@@ -87,7 +93,81 @@ pub fn extract_basic_auth(headers: &HeaderMap) -> Option<(String, String)> {
         .map(|(u, p)| (u.to_string(), p.to_string()))
 }
 
-pub fn login(uri: &OriginalUri) -> HttpResult {
-    let path = urlencoding::encode(uri.path());
-    Ok(Redirect::to(&format!("/auth/login?redirect_to={path}")).into_response())
+pub fn valid_path(path: &std::path::Path) -> Result<(), ErrorTemplate> {
+    if !path.as_os_str().is_empty()
+        && path
+            .components()
+            .all(|part| matches!(part, std::path::Component::Normal(_)))
+    {
+        Ok(())
+    } else {
+        Err(err(StatusCode::BAD_REQUEST, "Invalid path"))
+    }
+}
+
+pub async fn get_username_from_session(
+    session: &Session,
+    username: &str,
+    uri: &OriginalUri,
+) -> Result<String, ErrorTemplate> {
+    let Ok(Some(session_username)) = session.get::<String>("username").await else {
+        let path = urlencoding::encode(uri.path());
+        return Err(ErrorTemplate {
+            friendly: "Session expired; please sign in".to_string(),
+            redirect: Some(format!("/auth/login?redirect_to={path}")),
+            status: StatusCode::UNAUTHORIZED,
+        });
+    };
+    if username != session_username {
+        return Err(err(StatusCode::BAD_REQUEST, "Invalid user path"));
+    }
+    Ok(session_username)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn session() -> Session {
+        Session::new(
+            None,
+            std::sync::Arc::new(tower_sessions::MemoryStore::default()),
+            None,
+        )
+    }
+
+    #[tokio::test]
+    async fn username_from_session_requires_route_and_session_to_match() {
+        let session = session();
+        let uri = OriginalUri(axum::http::Uri::from_static("/alice/browse"));
+        let missing = get_username_from_session(&session, "alice", &uri)
+            .await
+            .unwrap_err();
+        assert_eq!(missing.status_code(), StatusCode::UNAUTHORIZED);
+        assert!(missing.redirect.is_some());
+
+        session.insert("username", "alice").await.unwrap();
+        assert_eq!(
+            get_username_from_session(&session, "alice", &uri)
+                .await
+                .unwrap(),
+            "alice"
+        );
+        assert_eq!(
+            get_username_from_session(&session, "bob", &uri)
+                .await
+                .unwrap_err()
+                .status_code(),
+            StatusCode::BAD_REQUEST
+        );
+    }
+
+    #[test]
+    fn valid_path_rejects_empty_absolute_and_parent_paths() {
+        assert!(valid_path(std::path::Path::new("file.txt")).is_ok());
+        assert!(valid_path(std::path::Path::new("directory/file.txt")).is_ok());
+        assert!(valid_path(std::path::Path::new("")).is_err());
+        assert!(valid_path(std::path::Path::new("/etc/passwd")).is_err());
+        assert!(valid_path(std::path::Path::new("../secret")).is_err());
+    }
 }

@@ -36,14 +36,13 @@ impl Page {
 
 pub async fn get(
     State(app): State<AppState>,
-    Path((_, rel_path)): Path<(String, String)>,
+    Path((username, rel_path)): Path<(String, String)>,
     ctx: RequestContext,
     session: Session,
     url: OriginalUri,
 ) -> HttpResult {
-    let Ok(Some(username)) = session.get::<String>("username").await else {
-        return login(&url);
-    };
+    let username = get_username_from_session(&session, &username, &url).await?;
+    valid_path(PathBuf::from(&rel_path).as_path())?;
 
     let ssh = app.ssh_connection_pool.open(&username, "web").await?;
     let (file, content) = ssh

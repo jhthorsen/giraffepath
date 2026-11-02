@@ -21,13 +21,11 @@ pub struct SidebarLocation {
 
 pub async fn sidebar(
     State(app): State<AppState>,
-    Path(_): Path<String>,
+    Path(username): Path<String>,
     session: Session,
     url: OriginalUri,
 ) -> HttpResult {
-    let Ok(Some(username)) = session.get::<String>("username").await else {
-        return login(&url);
-    };
+    let username = get_username_from_session(&session, &username, &url).await?;
 
     let ssh = app.ssh_connection_pool.open(&username, "web").await?;
     let mut common_locations = Vec::new();
@@ -53,6 +51,9 @@ pub async fn sidebar(
 
     let mut bookmarked_directories = Vec::new();
     for rel_path in ssh.read_bookmarks().await.unwrap_or_default() {
+        if valid_path(FsPath::new(&rel_path)).is_err() {
+            continue;
+        }
         if let Ok(entry) = ssh.stat(FsPath::new(&rel_path)).await
             && entry.is_dir
         {
@@ -73,14 +74,13 @@ pub async fn sidebar(
 
 pub async fn add(
     State(app): State<AppState>,
-    Path((_, rel_path)): Path<(String, String)>,
+    Path((username, rel_path)): Path<(String, String)>,
     Query(params): Query<BookmarkQuery>,
     session: Session,
     url: OriginalUri,
 ) -> HttpResult {
-    let Ok(Some(username)) = session.get::<String>("username").await else {
-        return login(&url);
-    };
+    let username = get_username_from_session(&session, &username, &url).await?;
+    valid_path(FsPath::new(&rel_path))?;
 
     let ssh = app.ssh_connection_pool.open(&username, "web").await?;
     ssh.modify_bookmarks(FsPath::new(&rel_path), true).await?;
@@ -94,14 +94,13 @@ pub async fn add(
 
 pub async fn remove(
     State(app): State<AppState>,
-    Path((_, rel_path)): Path<(String, String)>,
+    Path((username, rel_path)): Path<(String, String)>,
     Query(params): Query<BookmarkQuery>,
     session: Session,
     url: OriginalUri,
 ) -> HttpResult {
-    let Ok(Some(username)) = session.get::<String>("username").await else {
-        return login(&url);
-    };
+    let username = get_username_from_session(&session, &username, &url).await?;
+    valid_path(FsPath::new(&rel_path))?;
 
     let ssh = app.ssh_connection_pool.open(&username, "web").await?;
     ssh.modify_bookmarks(FsPath::new(&rel_path), false).await?;

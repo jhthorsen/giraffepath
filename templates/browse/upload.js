@@ -50,8 +50,10 @@ function onBrowserUploadLoad(el, ctx) {
  * @returns {void}
  */
 function onUploadFilePickerChange(_evt, el, ctx) {
-  const area = /** @type {HTMLElement} */ (el.closest('#upload_area'))
-  if (el.files?.length) uploadFiles(area, Array.from(el.files), area.dataset.uploadTarget ?? '', ctx)
+  const area = document.querySelector('#upload_area')
+  if (area instanceof HTMLElement && el.files?.length) {
+    uploadFiles(area, Array.from(el.files), area.dataset.uploadTarget ?? '', ctx)
+  }
   el.value = ''
 }
 

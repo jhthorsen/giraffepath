@@ -13,8 +13,9 @@
 
 {% block nav_items %}
 <li>
-  <button type="button" class="link" aria-label="Upload files" title="Upload files" on:load
-    on:click="$('#upload_file_picker').click()"><span class="icon" aria-hidden="true">&#xf093;</span></button>
+  <button type="button" class="link" aria-label="Create or upload" title="Create or upload" on:load
+    on:click="$('#create_dialog').showModal();$('#create_name').focus()"><span class="icon"
+      aria-hidden="true">&#xf055;</span></button>
 </li>
 <li>{{ browser_action_button("copy", "c") }}</li>
 <li>{{ browser_action_button("move", "m") }}</li>
@@ -51,8 +52,6 @@
   <section class="browser-files" aria-label="Files" id="upload_area"
     data-upload-url="/{{ username | urlencode }}/upload{% if !rel_dir.is_empty() %}/{{ rel_dir | urlencode }}{% endif %}"
     data-upload-csrf="{{ upload_csrf }}" data-upload-target="{{ rel_dir }}" on:load="onBrowserUploadLoad(el, ctx)">
-    <input id="upload_file_picker" type="file" multiple hidden aria-label="Choose files to upload" on:load
-      on:change="onUploadFilePickerChange(evt, el, ctx)">
     <table class="browser-page-files" on:load="onBrowserLoad(ctx)"
       data-kbd="ArrowDown,j:browserFocusNext; ArrowUp,k:browserFocusPrevious; ArrowRight,l:browserOpen; x:browserToggleSelection; b:browserToggleBookmark; a:browserSelectAll; shift+a:browserClearSelection"
       data-kbd-go-back="ArrowLeft,h">
@@ -153,6 +152,53 @@
     <span class="count">0 files</span>
   </div>
 </main>
+
+<dialog id="create_dialog" aria-labelledby="create_dialog_title">
+  <article>
+    <header>
+      <h2 id="create_dialog_title">Create or upload</h2>
+    </header>
+    <form id="create_form" method="post"
+      action="/{{ username | urlencode }}/create{% if !rel_dir.is_empty() %}/{{ rel_dir | urlencode }}{% endif %}">
+      <input type="hidden" name="csrf" value="{{ upload_csrf }}">
+
+      <fieldset role="group">
+        <select name="kind" style="width:fit-content" on:load="el.value='folder'" on:change="
+          const elems = el.form.elements
+          elems.namedItem('name').placeholder = el.value == 'folder' ? 'Folder name' : 'File name'
+          elems.namedItem('ext').hidden = el.value == 'folder';
+          elems.namedItem('ext').value = $(el, `[value='${el.value}']`)?.dataset.ext ?? ''">
+          <option value="folder">Folder</option>
+          <option value="text" data-ext="txt">Text file</option>
+          <!-- option value="csv" data-ext="md">CSV</option -->
+          <option value="document" data-ext="docx">Document</option>
+          <option value="spreadsheet" data-ext="xlsx">Spreadsheet</option>
+          <option value="presentation" data-ext="pptx">Presentation</option>
+        </select>
+        <input type="text" name="name" placeholder="Folder name" required maxlength="255" autocomplete="off">
+        <input type="text" name="ext" hidden style="width:5rem">
+      </fieldset>
+    </form>
+
+    <hr>
+
+    <p>
+      Instead of creating a new file, you can also upload existing files to this directory.
+      You can drag and drop files into the file list or use the file picker below.
+    </p>
+
+    <label>
+      Choose files
+      <input type="file" multiple aria-label="Choose files to upload" on:load
+        on:change="onUploadFilePickerChange(evt, el, ctx);$('#dialog').close()">
+    </label>
+
+    <footer class="actions">
+      <button type="button" class="secondary" on:load on:click="el.closest('dialog').close()">Cancel</button>
+      <button form="create_form" type="submit">Create</button>
+    </footer>
+  </article>
+</dialog>
 
 <script nonce="{{ ctx.nonce }}">
   {% include "browse/index.js" %}

@@ -5,6 +5,7 @@ mod auth;
 mod blob;
 mod bookmarks;
 mod browse;
+mod create;
 mod office;
 mod raw;
 mod search;
@@ -27,6 +28,8 @@ pub fn routes(state: super::AppState) -> axum::Router {
     .route("/{username}/actions/{action}", post(action::action_from_root))
     .route("/{username}/actions/{action}/", post(action::action_from_root))
     .route("/{username}/actions/{action}/{*file}", post(action::action))
+    .route("/{username}/create", post(create::create_from_root))
+    .route("/{username}/create/{*directory}", post(create::create))
     .route("/{username}/upload", head(upload::check_from_root).post(upload::upload_from_root))
     .route("/{username}/upload/{*directory}", head(upload::check).post(upload::upload))
     .route("/{username}/search", get(search::search))

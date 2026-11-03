@@ -11,6 +11,7 @@ A web-based file browser and WebDAV server over SSH/SFTP, with OIDC authenticati
 - [x] Delete files (via FreeDesktop Trash)
 - [x] Restore files from Trash
 - [x] Create directories
+- [x] Create text, CSV and Office files from embedded starters
 - [x] Rename / move files and directories (with cross-filesystem support)
 - [x] Download files
 - [x] Download directories

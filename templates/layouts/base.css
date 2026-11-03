@@ -44,6 +44,14 @@ dialog {
     position: relative;
     top: 0.4em;
   }
+
+  footer.actions {
+    text-align: right;
+
+    a, button {
+      width: fit-content;
+    }
+  }
 }
 
 th,

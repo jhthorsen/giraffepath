@@ -199,6 +199,25 @@ pub struct SshCommander {
 }
 
 impl SshCommander {
+    pub async fn create_file(&self, rel_path: &Path, content: Vec<u8>) -> Result<()> {
+        let (sender, receiver) = mpsc::channel(2);
+        sender
+            .send(UploadChunk::Data(content))
+            .await
+            .map_err(|_| Error::Ssh("Failed to queue file content".into()))?;
+        sender
+            .send(UploadChunk::Complete)
+            .await
+            .map_err(|_| Error::Ssh("Failed to complete file content".into()))?;
+        match self
+            .write_file_stream(rel_path, receiver, UploadPolicy::Skip)
+            .await?
+        {
+            UploadOutcome::Uploaded(_) | UploadOutcome::Skipped => Ok(()),
+            UploadOutcome::Conflict => unreachable!("Skip policy cannot conflict"),
+        }
+    }
+
     pub fn can_access(&self, rel_path: &Path, level: Access) -> bool {
         let acl = self.acl.read().unwrap();
         acl.find_rule(rel_path).check(level)

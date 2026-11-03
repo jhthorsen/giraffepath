@@ -93,6 +93,24 @@ pub fn extract_basic_auth(headers: &HeaderMap) -> Option<(String, String)> {
         .map(|(u, p)| (u.to_string(), p.to_string()))
 }
 
+pub(crate) async fn get_or_create_csrf_token(
+    session: &Session,
+    key: &str,
+    error_message: &str,
+) -> Result<String, ErrorTemplate> {
+    match session.get::<String>(key).await {
+        Ok(Some(token)) => Ok(token),
+        _ => {
+            let token = format!("{:032x}", rand::random::<u128>());
+            session
+                .insert(key, &token)
+                .await
+                .map_err(|_| err(StatusCode::INTERNAL_SERVER_ERROR, error_message))?;
+            Ok(token)
+        }
+    }
+}
+
 pub async fn get_username_from_session(
     session: &Session,
     username: &str,
@@ -127,6 +145,34 @@ pub fn valid_path(path: &std::path::Path) -> Result<(), ErrorTemplate> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn csrf_tokens_are_created_and_reused_per_session_key() {
+        let first_session = session();
+        let token = get_or_create_csrf_token(&first_session, "upload_csrf", "test error")
+            .await
+            .unwrap();
+        assert_eq!(token.len(), 32);
+        assert!(token.bytes().all(|byte| byte.is_ascii_hexdigit()));
+        assert_eq!(
+            get_or_create_csrf_token(&first_session, "upload_csrf", "test error")
+                .await
+                .unwrap(),
+            token
+        );
+        assert_ne!(
+            get_or_create_csrf_token(&first_session, "other_csrf", "test error")
+                .await
+                .unwrap(),
+            token
+        );
+        assert_ne!(
+            get_or_create_csrf_token(&session(), "upload_csrf", "test error")
+                .await
+                .unwrap(),
+            token
+        );
+    }
 
     fn session() -> Session {
         Session::new(

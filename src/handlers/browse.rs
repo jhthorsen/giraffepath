@@ -12,6 +12,7 @@ pub struct Page {
     summary: crate::models::file_entry::FileSummary,
     rel_dir: String,
     bookmarked_paths: Vec<String>,
+    upload_csrf: String,
     denied_directories: HashSet<String>,
 }
 
@@ -23,6 +24,12 @@ pub async fn browse(
     url: OriginalUri,
 ) -> HttpResult {
     let username = get_username_from_session(&session, &username, &url).await?;
+    let upload_csrf = get_or_create_csrf_token(
+        &session,
+        "upload_csrf",
+        "Unable to initialize upload session",
+    )
+    .await?;
     if !rel_dir.is_empty() {
         valid_path(PathBuf::from(&rel_dir).as_path())?;
     }
@@ -52,6 +59,7 @@ pub async fn browse(
         breadcrumbs: super::Breadcrumb::make_breadcrumbs(&rel_dir),
         rel_dir,
         bookmarked_paths,
+        upload_csrf,
         denied_directories,
         files,
         summary,

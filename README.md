@@ -65,6 +65,8 @@ A web-based file browser and WebDAV server over SSH/SFTP, with OIDC authenticati
 - [x] `.env` file support
 - [x] ACL enforcement in file browser
 
+Set `GIRAFFEPATH_MAX_UPLOAD_BYTES` to configure the maximum size of browser and WebDAV uploads, in bytes. It defaults to `1000000000` (1 GB); the value is read once when the first upload is handled.
+
 ## Fuzzy file search
 
 Search reads the newline-delimited `~/.cache/giraffepath/files.v1` index over SFTP. GiraffePath does not create or update the index and does not scan directories; the administrator controls which files are searchable by maintaining this file. The index itself is not subject to ACL rules, but each line (a path relative to the remote user's home directory) is checked against the user's ACL before it is shown.

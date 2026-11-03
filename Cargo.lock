@@ -642,6 +642,7 @@ dependencies = [
  "base64",
  "chrono",
  "dotenv",
+ "futures-util",
  "mime_guess",
  "oauth2",
  "pulldown-cmark",

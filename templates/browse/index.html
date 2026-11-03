@@ -12,6 +12,10 @@
 {% endmacro %}
 
 {% block nav_items %}
+<li>
+  <button type="button" class="link" aria-label="Upload files" title="Upload files" on:load
+    on:click="$('#upload_file_picker').click()"><span class="icon" aria-hidden="true">&#xf093;</span></button>
+</li>
 <li>{{ browser_action_button("copy", "c") }}</li>
 <li>{{ browser_action_button("move", "m") }}</li>
 <li>
@@ -44,7 +48,11 @@
     <h1 id="browser_page_title">Browse {{ username }}'s files in {{ rel_dir }}</h1>
   </header>
 
-  <section class="browser-files" aria-label="Files">
+  <section class="browser-files" aria-label="Files" id="upload_area"
+    data-upload-url="/{{ username | urlencode }}/upload{% if !rel_dir.is_empty() %}/{{ rel_dir | urlencode }}{% endif %}"
+    data-upload-csrf="{{ upload_csrf }}" data-upload-target="{{ rel_dir }}" on:load="onBrowserUploadLoad(el, ctx)">
+    <input id="upload_file_picker" type="file" multiple hidden aria-label="Choose files to upload" on:load
+      on:change="onUploadFilePickerChange(evt, el, ctx)">
     <table class="browser-page-files" on:load="onBrowserLoad(ctx)"
       data-kbd="ArrowDown,j:browserFocusNext; ArrowUp,k:browserFocusPrevious; ArrowRight,l:browserOpen; x:browserToggleSelection; b:browserToggleBookmark; a:browserSelectAll; shift+a:browserClearSelection"
       data-kbd-go-back="ArrowLeft,h">
@@ -88,7 +96,8 @@
               {{ file.name }} <span class="access-denied" aria-label="Access denied">&#128274;</span></span>
             {% else %}
             <a href="/{{ username | urlencode }}/{% if file.is_dir %}browse{% else %}blob{% endif %}/{{ file.rel_path | urlencode }}"
-              class="action-{% if file.is_dir %}browse{% else %}blob{% endif %}" title="{{ file.name }}">
+              class="action-{% if file.is_dir %}browse{% else %}blob{% endif %}" title="{{ file.name }}" {% if
+              file.is_dir %}data-upload-target="{{ file.rel_path }}" {% endif %}>
               {{ macros::file_icon(file.is_dir, file.extension().unwrap_or_default().to_ascii_lowercase()) }}
               {{ file.name }}</a>
             {% endif %}
@@ -147,6 +156,7 @@
 
 <script nonce="{{ ctx.nonce }}">
   {% include "browse/index.js" %}
+  {% include "browse/upload.js" %}
 </script>
 {% include "partials/kbd_go_back.html" %}
 
@@ -155,6 +165,27 @@
 </script>
 
 <style nonce="{{ ctx.nonce }}">
+  #upload_area {
+    position: relative;
+
+    &.is-drop-target {
+      outline: 3px dashed var(--pico-primary);
+      outline-offset: -0.5rem;
+      background: color-mix(in srgb, var(--pico-primary) 7%, transparent);
+    }
+
+    &.is-uploading {
+      cursor: progress;
+    }
+
+    a.action-browse.is-drop-target {
+      outline: 2px solid var(--pico-primary);
+      outline-offset: 2px;
+      border-radius: var(--pico-border-radius);
+      background: color-mix(in srgb, var(--pico-primary) 14%, transparent);
+    }
+  }
+
   .browser-action-trash .icon {
     color: var(--pico-del-color);
   }

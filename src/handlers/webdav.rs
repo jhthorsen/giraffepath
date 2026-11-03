@@ -1,6 +1,7 @@
+use super::upload::{UploadError, stream_upload};
 use crate::helpers::*;
-use crate::models::ssh::SshCommander;
-use axum::body::Bytes;
+use crate::models::ssh::{SshCommander, UploadPolicy};
+use axum::body::Body;
 use axum::http::{HeaderMap, Method, StatusCode, header};
 use std::path::{Path as FsPath, PathBuf};
 
@@ -19,6 +20,67 @@ macro_rules! err {
             (StatusCode::INTERNAL_SERVER_ERROR, $friendly.to_string()).into_response()
         }
     };
+}
+
+pub async fn serve(
+    State(app): State<AppState>,
+    Path(rel_path): Path<String>,
+    method: Method,
+    headers: HeaderMap,
+    body: Body,
+) -> DavResult {
+    if !rel_path.is_empty() {
+        valid_path(FsPath::new(&rel_path)).map_err(IntoResponse::into_response)?;
+    } else if !matches!(method.as_str(), "OPTIONS" | "GET" | "HEAD" | "PROPFIND") {
+        return Err((StatusCode::BAD_REQUEST, "Invalid path").into_response());
+    }
+
+    if method.as_str() == "OPTIONS" {
+        let dav = (header::HeaderName::from_static("dav"), "1, 2");
+        let allow = (
+            header::ALLOW,
+            "OPTIONS, GET, HEAD, PUT, DELETE, MKCOL, MOVE, COPY, PROPFIND",
+        );
+        return Ok((StatusCode::OK, [allow, dav], "").into_response());
+    }
+
+    let (username, password) = extract_basic_auth(&headers).unwrap_or_default();
+    let Some(connection_id) = app.authenticate(&username, &password) else {
+        return Err((
+            StatusCode::UNAUTHORIZED,
+            [(header::WWW_AUTHENTICATE, "Basic realm=\"giraffepath\"")],
+            "Invalid username or password",
+        )
+            .into_response());
+    };
+
+    let ssh = app
+        .ssh_connection_pool
+        .open(&username, &connection_id)
+        .await
+        .map_err(err!("Can't open connection"))?;
+
+    match method.as_str() {
+        "PROPFIND" => respond_to_propfind(&ssh, &headers, &rel_path).await,
+        "GET" => respond_to_get(&ssh, &rel_path).await,
+        "HEAD" => respond_to_head(&ssh, &rel_path).await,
+        "COPY" => respond_to_copy(&ssh, &headers, &rel_path).await,
+        "DELETE" => respond_to_delete(&ssh, &rel_path).await,
+        "MKCOL" => respond_to_mkcol(&ssh, &rel_path).await,
+        "MOVE" => respond_to_move(&ssh, &headers, &rel_path).await,
+        "PUT" => respond_to_put(&ssh, &rel_path, body).await,
+        #[rustfmt::skip]
+        method => Ok((StatusCode::METHOD_NOT_ALLOWED, format!("Method {} not allowed", method)).into_response()),
+    }
+}
+
+pub async fn serve_from_root(
+    state: State<AppState>,
+    method: Method,
+    headers: HeaderMap,
+    body: Body,
+) -> DavResult {
+    serve(state, Path(String::new()), method, headers, body).await
 }
 
 fn destination(headers: &HeaderMap) -> Option<String> {
@@ -176,76 +238,28 @@ async fn respond_to_propfind(ssh: &SshCommander, headers: &HeaderMap, rel_path: 
     Ok((StatusCode::MULTI_STATUS, [(header::CONTENT_TYPE, ct)], body).into_response())
 }
 
-async fn respond_to_put(ssh: &SshCommander, rel_path: &str, body: Bytes) -> DavResult {
+async fn respond_to_put(ssh: &SshCommander, rel_path: &str, body: Body) -> DavResult {
     let existed = ssh.stat(&PathBuf::from(rel_path)).await.is_ok();
-    ssh.write_file(&PathBuf::from(rel_path), body.to_vec())
+    stream_upload(ssh, &PathBuf::from(rel_path), body, UploadPolicy::Replace)
         .await
-        .map_err(err!("Can't write file"))?;
+        .map_err(|error| match error {
+            UploadError::TooLarge => (
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "Upload exceeds configured size limit",
+            )
+                .into_response(),
+            UploadError::Body => {
+                (StatusCode::BAD_REQUEST, "Unable to read upload body").into_response()
+            }
+            UploadError::Ssh(error) => {
+                tracing::error!(friendly = "Can't write file", error = %error);
+                (StatusCode::INTERNAL_SERVER_ERROR, "Can't write file").into_response()
+            }
+        })?;
     let status = if existed {
         StatusCode::NO_CONTENT
     } else {
         StatusCode::CREATED
     };
     Ok((status, "").into_response())
-}
-
-pub async fn serve(
-    State(app): State<AppState>,
-    Path(rel_path): Path<String>,
-    method: Method,
-    headers: HeaderMap,
-    body: Bytes,
-) -> DavResult {
-    if !rel_path.is_empty() {
-        valid_path(FsPath::new(&rel_path)).map_err(IntoResponse::into_response)?;
-    } else if !matches!(method.as_str(), "OPTIONS" | "GET" | "HEAD" | "PROPFIND") {
-        return Err((StatusCode::BAD_REQUEST, "Invalid path").into_response());
-    }
-
-    if method.as_str() == "OPTIONS" {
-        let dav = (header::HeaderName::from_static("dav"), "1, 2");
-        let allow = (
-            header::ALLOW,
-            "OPTIONS, GET, HEAD, PUT, DELETE, MKCOL, MOVE, COPY, PROPFIND",
-        );
-        return Ok((StatusCode::OK, [allow, dav], "").into_response());
-    }
-
-    let (username, password) = extract_basic_auth(&headers).unwrap_or_default();
-    let Some(connection_id) = app.authenticate(&username, &password) else {
-        return Err((
-            StatusCode::UNAUTHORIZED,
-            [(header::WWW_AUTHENTICATE, "Basic realm=\"giraffepath\"")],
-            "Invalid username or password",
-        )
-            .into_response());
-    };
-
-    let ssh = app
-        .ssh_connection_pool
-        .open(&username, &connection_id)
-        .await
-        .map_err(err!("Can't open connection"))?;
-
-    match method.as_str() {
-        "PROPFIND" => respond_to_propfind(&ssh, &headers, &rel_path).await,
-        "GET" => respond_to_get(&ssh, &rel_path).await,
-        "HEAD" => respond_to_head(&ssh, &rel_path).await,
-        "COPY" => respond_to_copy(&ssh, &headers, &rel_path).await,
-        "DELETE" => respond_to_delete(&ssh, &rel_path).await,
-        "MKCOL" => respond_to_mkcol(&ssh, &rel_path).await,
-        "MOVE" => respond_to_move(&ssh, &headers, &rel_path).await,
-        "PUT" => respond_to_put(&ssh, &rel_path, body).await,
-        #[rustfmt::skip]
-        method => Ok((StatusCode::METHOD_NOT_ALLOWED, format!("Method {} not allowed", method)).into_response()),
-    }
-}
-
-pub async fn serve_from_root(
-    state: State<AppState>,
-    method: Method,
-    headers: HeaderMap,
-    body: Bytes,
-) -> DavResult {
-    serve(state, Path(String::new()), method, headers, body).await
 }

@@ -1,4 +1,4 @@
-use axum::routing::{any, get, post};
+use axum::routing::{any, get, head, post};
 
 mod action;
 mod auth;
@@ -8,6 +8,7 @@ mod browse;
 mod raw;
 mod search;
 mod static_files;
+mod upload;
 mod webdav;
 
 #[rustfmt::skip]
@@ -23,6 +24,8 @@ pub fn routes(state: super::AppState) -> axum::Router {
     .route("/{username}/actions/{action}", post(action::action_from_root))
     .route("/{username}/actions/{action}/", post(action::action_from_root))
     .route("/{username}/actions/{action}/{*file}", post(action::action))
+    .route("/{username}/upload", head(upload::check_from_root).post(upload::upload_from_root))
+    .route("/{username}/upload/{*directory}", head(upload::check).post(upload::upload))
     .route("/{username}/search", get(search::search))
     .route("/{username}/bookmarks", get(bookmarks::sidebar))
     .route(

@@ -71,9 +71,37 @@ pub(super) enum SshCommand {
     },
     WriteFile {
         rel_path: PathBuf,
-        content: Vec<u8>,
-        respond_to: oneshot::Sender<Result<()>>,
+        chunks: mpsc::Receiver<UploadChunk>,
+        policy: UploadPolicy,
+        respond_to: oneshot::Sender<Result<UploadOutcome>>,
     },
+    CheckUploadConflict {
+        rel_path: PathBuf,
+        respond_to: oneshot::Sender<Result<bool>>,
+    },
+}
+
+#[derive(Debug)]
+pub enum UploadChunk {
+    Data(Vec<u8>),
+    Complete,
+    Abort,
+}
+
+#[derive(Clone, Copy, Debug, Default, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UploadPolicy {
+    #[default]
+    Ask,
+    Replace,
+    Skip,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum UploadOutcome {
+    Uploaded(PathBuf),
+    Conflict,
+    Skipped,
 }
 
 #[derive(Clone)]
@@ -87,32 +115,6 @@ impl SshConnectionPool {
         Self {
             users_dir: users_dir.as_ref().to_owned(),
             connections: Arc::new(Mutex::new(HashMap::new())),
-        }
-    }
-
-    async fn connect(&self, username: &str) -> Result<ssh2::Session> {
-        let addr = env_or("GIRAFFEPATH_DEFAULT_SSH_HOST", "localhost:22");
-
-        // TODO Would be nice if password protected keys could be supported
-        let private_key = self.users_dir.join(format!("{username}/{addr}.pem"));
-
-        tracing::info!(
-            connection_id = username.to_string(),
-            private_key = private_key.to_str(),
-            "Connecting to SSH"
-        );
-
-        let tcp = TcpStream::connect(addr)?;
-        let mut session = ssh2::Session::new()?;
-        session.set_tcp_stream(tcp);
-        session.set_compress(true);
-        session.handshake()?;
-        session.userauth_pubkey_file(username, None, &private_key, None)?;
-
-        if session.authenticated() {
-            Ok(session)
-        } else {
-            Err(Error::Auth("Authentication failed".into()))
         }
     }
 
@@ -148,33 +150,32 @@ impl SshConnectionPool {
         pool.insert(key, commander.clone());
         Ok(commander)
     }
-}
 
-async fn spawn(mut rx: mpsc::Receiver<SshCommand>, ssh: ssh2::Session) -> Result<()> {
-    let sftp = ssh.sftp()?;
-    let home = sftp.realpath(std::path::Path::new("."))?;
+    async fn connect(&self, username: &str) -> Result<ssh2::Session> {
+        let addr = env_or("GIRAFFEPATH_DEFAULT_SSH_HOST", "localhost:22");
 
-    while let Some(command) = rx.recv().await {
-        #[rustfmt::skip]
-        match command {
-            SshCommand::CopyTo { rel_path, to, respond_to } => respond_to.send(sftp::copy_to(&sftp, &ssh, &home, &rel_path, &to)).ok(),
-            SshCommand::MakeDir { rel_path, mode, respond_to } => respond_to.send(sftp::make_dir(&sftp, &home, &rel_path, mode)).ok(),
-            SshCommand::MoveTo { rel_path, to, respond_to } => respond_to.send(sftp::move_to(&sftp, &ssh, &home, &rel_path, &to)).ok(),
-            SshCommand::ReadChunk { rel_path, start, end, respond_to } => respond_to.send(sftp::read_chunk(&sftp, &home, &rel_path, start, end)).ok(),
-            SshCommand::CreateDirectoryZip { rel_path, respond_to } => respond_to.send(sftp::create_directory_zip(&sftp, &ssh, &home, &rel_path)).ok(),
-            SshCommand::ReadAcl { name, respond_to } => respond_to.send(sftp::read_acl(&sftp, &home, &name)).ok(),
-            SshCommand::ReadDir { rel_path, respond_to } => respond_to.send(sftp::read_dir(&sftp, &home, &rel_path)).ok(),
-            SshCommand::ReadSmallFile { rel_path, max_size, respond_to } => respond_to.send(sftp::read_small_file(&sftp, &home, &rel_path, max_size)).ok(),
-            SshCommand::ModifyBookmarks { rel_path, add, respond_to } => respond_to.send(sftp::modify_bookmarks(&sftp, &home, &rel_path, add)).ok(),
-            SshCommand::ReadBookmarks { respond_to } => respond_to.send(sftp::read_bookmarks(&sftp, &home)).ok(),
-            SshCommand::RestoreFromTrash { id, respond_to } => respond_to.send(sftp::restore_from_trash(&sftp, &ssh, &home, &id)).ok(),
-            SshCommand::SendToTrash { rel_path, respond_to } => respond_to.send(sftp::send_to_trash(&sftp, &ssh, &home, &rel_path)).ok(),
-            SshCommand::Stat { rel_path, respond_to } => respond_to.send(sftp::stat(&sftp, &home, &rel_path)).ok(),
-            SshCommand::WriteFile { rel_path, content, respond_to } => respond_to.send(sftp::write_file(&sftp, &home, &rel_path, &content)).ok(),
-        };
+        // TODO Would be nice if password protected keys could be supported
+        let private_key = self.users_dir.join(format!("{username}/{addr}.pem"));
+
+        tracing::info!(
+            connection_id = username.to_string(),
+            private_key = private_key.to_str(),
+            "Connecting to SSH"
+        );
+
+        let tcp = TcpStream::connect(addr)?;
+        let mut session = ssh2::Session::new()?;
+        session.set_tcp_stream(tcp);
+        session.set_compress(true);
+        session.handshake()?;
+        session.userauth_pubkey_file(username, None, &private_key, None)?;
+
+        if session.authenticated() {
+            Ok(session)
+        } else {
+            Err(Error::Auth("Authentication failed".into()))
+        }
     }
-
-    Ok(())
 }
 
 #[derive(Clone)]
@@ -185,25 +186,9 @@ pub struct SshCommander {
 }
 
 impl SshCommander {
-    pub async fn read_bookmarks(&self) -> Result<Vec<String>> {
-        let (tx, rx) = oneshot::channel();
-        self.tx
-            .send(SshCommand::ReadBookmarks { respond_to: tx })
-            .await?;
-        rx.await
-            .map_err(|_| Error::Ssh("Failed to receive Bookmarks".into()))?
-    }
-
-    pub async fn read_file_index(&self) -> Result<Vec<u8>> {
-        const MAX_INDEX_SIZE: u64 = 64 * 1024 * 1024;
-        let path = Path::new(".cache/giraffepath/files.v1");
-        // The index is search metadata, not a browsable file, so its own ACL rule
-        // must not be required. Individual indexed paths are still ACL-checked.
-        let (file, content) = self.read_small_file_unchecked(path, MAX_INDEX_SIZE).await?;
-        if file.size > MAX_INDEX_SIZE {
-            return Err(Error::Ssh("File search index exceeds 64 MiB".into()));
-        }
-        Ok(content)
+    pub fn can_access(&self, rel_path: &Path, level: Access) -> bool {
+        let acl = self.acl.read().unwrap();
+        acl.find_rule(rel_path).check(level)
     }
 
     pub fn can_read_file(&self, rel_path: &Path) -> bool {
@@ -214,45 +199,19 @@ impl SshCommander {
             && self.check_access(rel_path, Access::ReadFile).is_ok()
     }
 
-    pub async fn modify_bookmarks(&self, rel_path: &Path, add: bool) -> Result<()> {
-        if rel_path.is_absolute()
-            || rel_path.components().any(|part| {
-                matches!(
-                    part,
-                    std::path::Component::ParentDir
-                        | std::path::Component::RootDir
-                        | std::path::Component::Prefix(_)
-                )
-            })
-        {
-            return Err(Error::Ssh("Invalid bookmark path".into()));
-        }
+    pub async fn check_upload_conflict(&self, rel_path: &Path) -> Result<bool> {
         let rel_path = clean_path(rel_path);
+        self.check_access(&rel_path, Access::WriteFile)?;
+
         let (tx, rx) = oneshot::channel();
         self.tx
-            .send(SshCommand::ModifyBookmarks {
+            .send(SshCommand::CheckUploadConflict {
                 rel_path,
-                add,
                 respond_to: tx,
             })
             .await?;
         rx.await
-            .map_err(|_| Error::Ssh("Failed to receive ModifyBookmarks".into()))?
-    }
-
-    pub fn can_access(&self, rel_path: &Path, level: Access) -> bool {
-        let acl = self.acl.read().unwrap();
-        acl.find_rule(rel_path).check(level)
-    }
-
-    fn check_access(&self, rel_path: &Path, level: Access) -> Result<()> {
-        match self.can_access(rel_path, level) {
-            true => Ok(()),
-            false => Err(Error::Acl((
-                rel_path.to_string_lossy().to_string(),
-                level.to_string(),
-            ))),
-        }
+            .map_err(|_| Error::Ssh("Failed to receive upload conflict check".into()))?
     }
 
     #[rustfmt::skip]
@@ -265,61 +224,6 @@ impl SshCommander {
         let (tx, rx) = oneshot::channel();
         self.tx.send(SshCommand::CopyTo { rel_path: rel_path.to_path_buf(), to: to.to_path_buf(), respond_to: tx }).await?;
         rx.await.map_err(|_| Error::Ssh("Failed to receive MoveTo response".into()))?
-    }
-
-    #[rustfmt::skip]
-    pub async fn make_dir(&self, rel_path: &Path, mode: i32) -> Result<()> {
-        let rel_path = clean_path(rel_path);
-        self.check_access(&rel_path, Access::MakeDir)?;
-
-        let (tx, rx) = oneshot::channel();
-        self.tx.send(SshCommand::MakeDir { rel_path: rel_path.to_path_buf(), mode, respond_to: tx }).await?;
-        rx.await.map_err(|_| Error::Ssh("Failed to receive MakeDir response".into()))?
-    }
-
-    #[rustfmt::skip]
-    pub async fn move_to(&self, rel_path: &Path, to: &Path) -> Result<FileEntry> {
-        let rel_path = clean_path(rel_path);
-        let to = clean_path(to);
-        self.check_access(&rel_path, Access::Write)?;
-        self.check_access(&to, Access::Write)?;
-
-        let (tx, rx) = oneshot::channel();
-        self.tx.send(SshCommand::MoveTo { rel_path: rel_path.to_path_buf(), to: to.to_path_buf(), respond_to: tx }).await?;
-        rx.await.map_err(|_| Error::Ssh("Failed to receive MoveTo response".into()))?
-    }
-
-    #[rustfmt::skip]
-    pub async fn read_acl(&self) -> Result<Acl> {
-        let (tx, rx) = oneshot::channel();
-        self.tx.send(SshCommand::ReadAcl { name: self.connection_id.clone(), respond_to: tx }).await?;
-        rx.await.map_err(|_| Error::Ssh("Failed to receive Acl".into()))?
-    }
-
-    #[rustfmt::skip]
-    pub async fn read_chunk(&self, rel_path: &Path, start: u64, end: Option<u64>) -> Result<(FileEntry, Vec<u8>)> {
-        let rel_path = clean_path(rel_path);
-        self.check_access(&rel_path, Access::ReadFile)?;
-
-        let (tx, rx) = oneshot::channel();
-        self.tx.send(SshCommand::ReadChunk { rel_path, start, end, respond_to: tx }).await?;
-        rx.await.map_err(|_| Error::Ssh("Failed to receive ReadChunk".into()))?
-    }
-
-    pub async fn download_target(&self, rel_path: &Path) -> Result<FileEntry> {
-        let rel_path = clean_path(rel_path);
-        if self.check_access(&rel_path, Access::ReadDir).is_err() {
-            self.check_access(&rel_path, Access::ReadFile)?;
-        }
-        let (tx, rx) = oneshot::channel();
-        self.tx
-            .send(SshCommand::Stat {
-                rel_path: rel_path.clone(),
-                respond_to: tx,
-            })
-            .await?;
-        rx.await
-            .map_err(|_| Error::Ssh("Failed to receive Stat".into()))?
     }
 
     pub async fn create_directory_zip(&self, rel_path: &Path) -> Result<(FileEntry, Vec<u8>)> {
@@ -370,6 +274,96 @@ impl SshCommander {
             .map_err(|_| Error::Ssh("Failed to receive directory archive".into()))?
     }
 
+    pub async fn download_target(&self, rel_path: &Path) -> Result<FileEntry> {
+        let rel_path = clean_path(rel_path);
+        if self.check_access(&rel_path, Access::ReadDir).is_err() {
+            self.check_access(&rel_path, Access::ReadFile)?;
+        }
+        let (tx, rx) = oneshot::channel();
+        self.tx
+            .send(SshCommand::Stat {
+                rel_path: rel_path.clone(),
+                respond_to: tx,
+            })
+            .await?;
+        rx.await
+            .map_err(|_| Error::Ssh("Failed to receive Stat".into()))?
+    }
+
+    #[rustfmt::skip]
+    pub async fn make_dir(&self, rel_path: &Path, mode: i32) -> Result<()> {
+        let rel_path = clean_path(rel_path);
+        self.check_access(&rel_path, Access::MakeDir)?;
+
+        let (tx, rx) = oneshot::channel();
+        self.tx.send(SshCommand::MakeDir { rel_path: rel_path.to_path_buf(), mode, respond_to: tx }).await?;
+        rx.await.map_err(|_| Error::Ssh("Failed to receive MakeDir response".into()))?
+    }
+
+    pub async fn modify_bookmarks(&self, rel_path: &Path, add: bool) -> Result<()> {
+        if rel_path.is_absolute()
+            || rel_path.components().any(|part| {
+                matches!(
+                    part,
+                    std::path::Component::ParentDir
+                        | std::path::Component::RootDir
+                        | std::path::Component::Prefix(_)
+                )
+            })
+        {
+            return Err(Error::Ssh("Invalid bookmark path".into()));
+        }
+        let rel_path = clean_path(rel_path);
+        let (tx, rx) = oneshot::channel();
+        self.tx
+            .send(SshCommand::ModifyBookmarks {
+                rel_path,
+                add,
+                respond_to: tx,
+            })
+            .await?;
+        rx.await
+            .map_err(|_| Error::Ssh("Failed to receive ModifyBookmarks".into()))?
+    }
+
+    #[rustfmt::skip]
+    pub async fn move_to(&self, rel_path: &Path, to: &Path) -> Result<FileEntry> {
+        let rel_path = clean_path(rel_path);
+        let to = clean_path(to);
+        self.check_access(&rel_path, Access::Write)?;
+        self.check_access(&to, Access::Write)?;
+
+        let (tx, rx) = oneshot::channel();
+        self.tx.send(SshCommand::MoveTo { rel_path: rel_path.to_path_buf(), to: to.to_path_buf(), respond_to: tx }).await?;
+        rx.await.map_err(|_| Error::Ssh("Failed to receive MoveTo response".into()))?
+    }
+
+    #[rustfmt::skip]
+    pub async fn read_acl(&self) -> Result<Acl> {
+        let (tx, rx) = oneshot::channel();
+        self.tx.send(SshCommand::ReadAcl { name: self.connection_id.clone(), respond_to: tx }).await?;
+        rx.await.map_err(|_| Error::Ssh("Failed to receive Acl".into()))?
+    }
+
+    pub async fn read_bookmarks(&self) -> Result<Vec<String>> {
+        let (tx, rx) = oneshot::channel();
+        self.tx
+            .send(SshCommand::ReadBookmarks { respond_to: tx })
+            .await?;
+        rx.await
+            .map_err(|_| Error::Ssh("Failed to receive Bookmarks".into()))?
+    }
+
+    #[rustfmt::skip]
+    pub async fn read_chunk(&self, rel_path: &Path, start: u64, end: Option<u64>) -> Result<(FileEntry, Vec<u8>)> {
+        let rel_path = clean_path(rel_path);
+        self.check_access(&rel_path, Access::ReadFile)?;
+
+        let (tx, rx) = oneshot::channel();
+        self.tx.send(SshCommand::ReadChunk { rel_path, start, end, respond_to: tx }).await?;
+        rx.await.map_err(|_| Error::Ssh("Failed to receive ReadChunk".into()))?
+    }
+
     #[rustfmt::skip]
     pub async fn read_dir(&self, rel_path: &Path) -> Result<Vec<FileEntry>> {
         let rel_path = clean_path(rel_path);
@@ -380,29 +374,24 @@ impl SshCommander {
         rx.await.map_err(|_| Error::Ssh("Failed to receive ReadDir".into()))?
     }
 
+    pub async fn read_file_index(&self) -> Result<Vec<u8>> {
+        const MAX_INDEX_SIZE: u64 = 64 * 1024 * 1024;
+        let path = Path::new(".cache/giraffepath/files.v1");
+        // The index is search metadata, not a browsable file, so its own ACL rule
+        // must not be required. Individual indexed paths are still ACL-checked.
+        let (file, content) = self.read_small_file_unchecked(path, MAX_INDEX_SIZE).await?;
+        if file.size > MAX_INDEX_SIZE {
+            return Err(Error::Ssh("File search index exceeds 64 MiB".into()));
+        }
+        Ok(content)
+    }
+
     #[rustfmt::skip]
     pub async fn read_small_file(&self, rel_path: &Path, max_size: u64) -> Result<(FileEntry, Vec<u8>)> {
         let rel_path = clean_path(rel_path);
         self.check_access(&rel_path, Access::ReadFile)?;
 
         self.read_small_file_unchecked(&rel_path, max_size).await
-    }
-
-    async fn read_small_file_unchecked(
-        &self,
-        rel_path: &Path,
-        max_size: u64,
-    ) -> Result<(FileEntry, Vec<u8>)> {
-        let (tx, rx) = oneshot::channel();
-        self.tx
-            .send(SshCommand::ReadSmallFile {
-                rel_path: rel_path.to_path_buf(),
-                max_size,
-                respond_to: tx,
-            })
-            .await?;
-        rx.await
-            .map_err(|_| Error::Ssh("Failed to receive ReadPlain".into()))?
     }
 
     #[rustfmt::skip]
@@ -446,12 +435,62 @@ impl SshCommander {
 
     #[rustfmt::skip]
     pub async fn write_file(&self, rel_path: &Path, content: Vec<u8>) -> Result<()> {
+        let (sender, receiver) = mpsc::channel(2);
+        sender.send(UploadChunk::Data(content)).await.map_err(|_| Error::Ssh("Failed to queue file content".into()))?;
+        sender.send(UploadChunk::Complete).await.map_err(|_| Error::Ssh("Failed to complete file content".into()))?;
+        match self.write_file_stream(rel_path, receiver, UploadPolicy::Replace).await? {
+            UploadOutcome::Uploaded(_) => Ok(()),
+            UploadOutcome::Conflict | UploadOutcome::Skipped => unreachable!("Replace policy cannot conflict or skip"),
+        }
+    }
+
+    pub async fn write_file_stream(
+        &self,
+        rel_path: &Path,
+        chunks: mpsc::Receiver<UploadChunk>,
+        policy: UploadPolicy,
+    ) -> Result<UploadOutcome> {
         let rel_path = clean_path(rel_path);
         self.check_access(&rel_path, Access::WriteFile)?;
 
         let (tx, rx) = oneshot::channel();
-        self.tx.send(SshCommand::WriteFile { rel_path: rel_path.to_path_buf(), content, respond_to: tx }).await?;
-        rx.await.map_err(|_| Error::Ssh("Failed to receive WriteFile".into()))?
+        self.tx
+            .send(SshCommand::WriteFile {
+                rel_path,
+                chunks,
+                policy,
+                respond_to: tx,
+            })
+            .await?;
+        rx.await
+            .map_err(|_| Error::Ssh("Failed to receive WriteFile stream".into()))?
+    }
+
+    fn check_access(&self, rel_path: &Path, level: Access) -> Result<()> {
+        match self.can_access(rel_path, level) {
+            true => Ok(()),
+            false => Err(Error::Acl((
+                rel_path.to_string_lossy().to_string(),
+                level.to_string(),
+            ))),
+        }
+    }
+
+    async fn read_small_file_unchecked(
+        &self,
+        rel_path: &Path,
+        max_size: u64,
+    ) -> Result<(FileEntry, Vec<u8>)> {
+        let (tx, rx) = oneshot::channel();
+        self.tx
+            .send(SshCommand::ReadSmallFile {
+                rel_path: rel_path.to_path_buf(),
+                max_size,
+                respond_to: tx,
+            })
+            .await?;
+        rx.await
+            .map_err(|_| Error::Ssh("Failed to receive ReadPlain".into()))?
     }
 }
 
@@ -465,4 +504,32 @@ fn clean_path(rel_path: &Path) -> PathBuf {
             acc.join(part)
         }
     })
+}
+
+async fn spawn(mut rx: mpsc::Receiver<SshCommand>, ssh: ssh2::Session) -> Result<()> {
+    let sftp = ssh.sftp()?;
+    let home = sftp.realpath(std::path::Path::new("."))?;
+
+    while let Some(command) = rx.recv().await {
+        #[rustfmt::skip]
+        match command {
+            SshCommand::CopyTo { rel_path, to, respond_to } => respond_to.send(sftp::copy_to(&sftp, &ssh, &home, &rel_path, &to)).ok(),
+            SshCommand::MakeDir { rel_path, mode, respond_to } => respond_to.send(sftp::make_dir(&sftp, &home, &rel_path, mode)).ok(),
+            SshCommand::MoveTo { rel_path, to, respond_to } => respond_to.send(sftp::move_to(&sftp, &ssh, &home, &rel_path, &to)).ok(),
+            SshCommand::ReadChunk { rel_path, start, end, respond_to } => respond_to.send(sftp::read_chunk(&sftp, &home, &rel_path, start, end)).ok(),
+            SshCommand::CreateDirectoryZip { rel_path, respond_to } => respond_to.send(sftp::create_directory_zip(&sftp, &ssh, &home, &rel_path)).ok(),
+            SshCommand::ReadAcl { name, respond_to } => respond_to.send(sftp::read_acl(&sftp, &home, &name)).ok(),
+            SshCommand::ReadDir { rel_path, respond_to } => respond_to.send(sftp::read_dir(&sftp, &home, &rel_path)).ok(),
+            SshCommand::ReadSmallFile { rel_path, max_size, respond_to } => respond_to.send(sftp::read_small_file(&sftp, &home, &rel_path, max_size)).ok(),
+            SshCommand::ModifyBookmarks { rel_path, add, respond_to } => respond_to.send(sftp::modify_bookmarks(&sftp, &home, &rel_path, add)).ok(),
+            SshCommand::ReadBookmarks { respond_to } => respond_to.send(sftp::read_bookmarks(&sftp, &home)).ok(),
+            SshCommand::RestoreFromTrash { id, respond_to } => respond_to.send(sftp::restore_from_trash(&sftp, &ssh, &home, &id)).ok(),
+            SshCommand::SendToTrash { rel_path, respond_to } => respond_to.send(sftp::send_to_trash(&sftp, &ssh, &home, &rel_path)).ok(),
+            SshCommand::Stat { rel_path, respond_to } => respond_to.send(sftp::stat(&sftp, &home, &rel_path)).ok(),
+            SshCommand::WriteFile { rel_path, chunks, policy, respond_to } => respond_to.send(sftp::write_file_stream(&sftp, &home, &rel_path, chunks, policy).await).ok(),
+            SshCommand::CheckUploadConflict { rel_path, respond_to } => respond_to.send(sftp::check_upload_conflict(&sftp, &home, &rel_path)).ok(),
+        };
+    }
+
+    Ok(())
 }

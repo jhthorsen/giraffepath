@@ -262,17 +262,35 @@ pub(super) fn restore_from_trash(
     home: &Path,
     id: &str,
 ) -> std::result::Result<FileEntry, Error> {
+    validate_trash_id(id)?;
     let (files_dir, info_dir) = trash_directories(sftp, home)?;
 
     let mut info_content = String::new();
-    let info_file = info_dir.join(id);
+    let info_file = info_path(&info_dir, id);
     sftp.open(&info_file)
         .map_err(|err| ioerr!(info_file, err))?
         .read_to_string(&mut info_content)?;
     let info = TrashInfo::from_file(id, &info_content)?;
 
-    if !info.orig_path.starts_with(home) {
+    let Ok(relative_path) = info.orig_path.strip_prefix(home) else {
         return Err(ioerr!(info.orig_path, "Restore path is outside of home"));
+    };
+    if !safe_relative_path(relative_path) {
+        return Err(ioerr!(info.orig_path, "Invalid restore path"));
+    }
+    if sftp.lstat(&info.orig_path).is_ok() {
+        return Err(ioerr!(info.orig_path, "Restore destination already exists"));
+    }
+    let parent = info
+        .orig_path
+        .parent()
+        .ok_or_else(|| ioerr!(info.orig_path, "Restore destination has no parent"))?;
+    let resolved_parent = sftp.realpath(parent).map_err(|err| ioerr!(parent, err))?;
+    if !resolved_parent.starts_with(home) {
+        return Err(ioerr!(
+            resolved_parent,
+            "Restore destination is outside of home"
+        ));
     }
 
     move_file(sftp, ssh, &files_dir.join(id), &info.orig_path)?;
@@ -285,6 +303,125 @@ pub(super) fn restore_from_trash(
             .stat(&info.orig_path)
             .map_err(|err| ioerr!(info.orig_path, err))?,
     )
+}
+
+pub(super) fn read_trash(sftp: &Sftp, home: &Path) -> Result<Vec<TrashInfo>> {
+    let (files_dir, info_dir) = trash_paths(home);
+    if sftp.stat(&info_dir).is_err() || sftp.stat(&files_dir).is_err() {
+        return Ok(Vec::new());
+    }
+
+    let mut entries = Vec::new();
+    for (info_path, _) in sftp
+        .readdir(&info_dir)
+        .map_err(|err| ioerr!(info_dir, err))?
+    {
+        if info_path.parent() != Some(info_dir.as_path()) {
+            continue;
+        }
+        let Some(id) = info_path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .and_then(|name| name.strip_suffix(TRASH_INFO_SUFFIX))
+        else {
+            continue;
+        };
+        if validate_trash_id(id).is_err() {
+            continue;
+        }
+        let mut content = String::new();
+        let Ok(mut info_file) = sftp.open(&info_path) else {
+            continue;
+        };
+        if info_file.read_to_string(&mut content).is_err() {
+            continue;
+        }
+        let Ok(mut info) = TrashInfo::from_file(id, &content) else {
+            continue;
+        };
+        let Ok(relative_path) = info.orig_path.strip_prefix(home) else {
+            continue;
+        };
+        if !safe_relative_path(relative_path) {
+            continue;
+        }
+        info.orig_path = relative_path.to_path_buf();
+        let file_path = files_dir.join(id);
+        let Ok(stat) = sftp.lstat(&file_path) else {
+            continue;
+        };
+        let Ok(file) = FileEntry::from_path_and_stat(home, &file_path, &stat) else {
+            continue;
+        };
+        info.file = file;
+        entries.push(info);
+    }
+    Ok(entries)
+}
+
+pub(super) fn delete_from_trash(sftp: &Sftp, ssh: &Session, home: &Path, id: &str) -> Result<()> {
+    validate_trash_id(id)?;
+    let (files_dir, info_dir) = trash_paths(home);
+    let file_path = files_dir.join(id);
+    let info_path = info_path(&info_dir, id);
+    remove_tree(ssh, &file_path)?;
+    if sftp.stat(&info_path).is_ok() {
+        sftp.unlink(&info_path)
+            .map_err(|err| ioerr!(info_path, err))?;
+    }
+    Ok(())
+}
+
+fn validate_trash_id(id: &str) -> Result<()> {
+    let mut components = Path::new(id).components();
+    if id.is_empty()
+        || !matches!(components.next(), Some(std::path::Component::Normal(_)))
+        || components.next().is_some()
+    {
+        return Err(ioerr!(Path::new(id), "Invalid trash ID"));
+    }
+    Ok(())
+}
+
+fn safe_relative_path(path: &Path) -> bool {
+    !path.as_os_str().is_empty()
+        && path
+            .components()
+            .all(|part| matches!(part, std::path::Component::Normal(_)))
+}
+
+const TRASH_INFO_SUFFIX: &str = ".trashinfo";
+
+fn info_path(info_dir: &Path, id: &str) -> PathBuf {
+    info_dir.join(format!("{id}{TRASH_INFO_SUFFIX}"))
+}
+
+fn trash_paths(home: &Path) -> (PathBuf, PathBuf) {
+    (
+        home.join(".local/share/Trash/files"),
+        home.join(".local/share/Trash/info"),
+    )
+}
+
+fn remove_tree(ssh: &Session, path: &Path) -> Result<()> {
+    let mut channel = ssh.channel_session()?;
+    channel.exec(&format!("rm -rf -- {}", shell_escape(path)))?;
+    let mut stderr = Vec::new();
+    channel.stderr().take(4096).read_to_end(&mut stderr)?;
+    channel.read_to_end(&mut Vec::new())?;
+    channel.wait_close()?;
+    if channel.exit_status()? == 0 {
+        Ok(())
+    } else {
+        let details = String::from_utf8_lossy(&stderr);
+        Err(ioerr!(
+            path,
+            format!(
+                "Unable to permanently delete trash item: {}",
+                details.trim()
+            )
+        ))
+    }
 }
 
 pub(super) fn send_to_trash(
@@ -306,7 +443,7 @@ pub(super) fn send_to_trash(
     let mut n = 0u32;
     let mut info_fh = loop {
         match sftp.open_mode(
-            info_dir.join(&info.id),
+            info_path(&info_dir, &info.id),
             ssh2::OpenFlags::EXCLUSIVE | ssh2::OpenFlags::WRITE,
             0o600,
             ssh2::OpenType::File,
@@ -323,12 +460,12 @@ pub(super) fn send_to_trash(
     // Write trashinfo before moving the file so a write failure leaves the
     // original file untouched. Clean up the trashinfo on any error.
     if let Err(err) = info_fh.write_all(info.render().unwrap().as_bytes()) {
-        sftp.unlink(&info_dir.join(&info.id)).ok();
+        sftp.unlink(&info_path(&info_dir, &info.id)).ok();
         return Err(err.into());
     }
 
     if let Err(err) = move_file(sftp, ssh, &from, &files_dir.join(&info.id)) {
-        sftp.unlink(&info_dir.join(&info.id)).ok();
+        sftp.unlink(&info_path(&info_dir, &info.id)).ok();
         return Err(err);
     }
 
@@ -693,8 +830,7 @@ fn shell_escape(path: &Path) -> String {
 }
 
 fn trash_directories(sftp: &Sftp, home: &Path) -> Result<(PathBuf, PathBuf)> {
-    let files_dir = home.join(".local/share/Trash/files");
-    let info_dir = home.join(".local/share/Trash/info");
+    let (files_dir, info_dir) = trash_paths(home);
     make_dir(sftp, home, Path::new(".local/share/Trash/files"), 0o700)?;
     make_dir(sftp, home, Path::new(".local/share/Trash/info"), 0o700)?;
     Ok((files_dir, info_dir))
@@ -729,7 +865,7 @@ async fn write_chunks_to_file(
 
 #[cfg(test)]
 mod tests {
-    use super::{copy_name, shell_escape};
+    use super::{copy_name, safe_relative_path, shell_escape, validate_trash_id};
     use std::ffi::OsStr;
     use std::path::Path;
 
@@ -745,5 +881,29 @@ mod tests {
         let path = Path::new("/home/user/superwoman/some directory");
         let command = format!("cd -- {}", shell_escape(path));
         assert_eq!(command, "cd -- '/home/user/superwoman/some directory'");
+    }
+
+    #[test]
+    fn trash_info_encoded_traversal_is_rejected() {
+        let info = crate::models::TrashInfo::from_file(
+            "a",
+            "[Trash Info]\nPath=/home/u/%2e%2e/etc/passwd\n",
+        )
+        .unwrap();
+        let relative = info.orig_path.strip_prefix("/home/u").unwrap();
+        assert!(!safe_relative_path(relative));
+    }
+
+    #[test]
+    fn trash_paths_and_ids_reject_traversal() {
+        for path in [Path::new(""), Path::new("../outside"), Path::new("a/../b")] {
+            assert!(!safe_relative_path(path));
+        }
+        assert!(safe_relative_path(Path::new("documents/report.txt")));
+
+        for id in ["", ".", "..", "../outside", "folder/item"] {
+            assert!(validate_trash_id(id).is_err(), "{id}");
+        }
+        assert!(validate_trash_id("report.txt").is_ok());
     }
 }

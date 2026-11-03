@@ -61,6 +61,9 @@ pub(super) enum SshCommand {
     ReadBookmarks {
         respond_to: oneshot::Sender<Result<Vec<String>>>,
     },
+    ReadTrash {
+        respond_to: oneshot::Sender<Result<Vec<TrashInfo>>>,
+    },
     ModifyBookmarks {
         rel_path: PathBuf,
         add: bool,
@@ -73,6 +76,10 @@ pub(super) enum SshCommand {
     SendToTrash {
         rel_path: PathBuf,
         respond_to: oneshot::Sender<Result<TrashInfo>>,
+    },
+    DeleteFromTrash {
+        id: String,
+        respond_to: oneshot::Sender<Result<()>>,
     },
     Stat {
         rel_path: PathBuf,
@@ -322,6 +329,18 @@ impl SshCommander {
             .map_err(|_| Error::Ssh("Failed to receive directory archive".into()))?
     }
 
+    pub async fn delete_from_trash(&self, id: &str) -> Result<()> {
+        let (tx, rx) = oneshot::channel();
+        self.tx
+            .send(SshCommand::DeleteFromTrash {
+                id: id.to_string(),
+                respond_to: tx,
+            })
+            .await?;
+        rx.await
+            .map_err(|_| Error::Ssh("Failed to receive DeleteFromTrash".into()))?
+    }
+
     pub async fn create_directory_zip_stream(
         &self,
         rel_path: &Path,
@@ -525,9 +544,24 @@ impl SshCommander {
         self.read_small_file_unchecked(&rel_path, max_size).await
     }
 
+    pub async fn read_trash(&self) -> Result<Vec<TrashInfo>> {
+        let (tx, rx) = oneshot::channel();
+        self.tx
+            .send(SshCommand::ReadTrash { respond_to: tx })
+            .await?;
+        rx.await
+            .map_err(|_| Error::Ssh("Failed to receive ReadTrash".into()))?
+    }
+
     #[rustfmt::skip]
     pub async fn restore_from_trash(&self, id: &str) -> Result<FileEntry> {
-        self.check_access(Path::new(".local/share/Trash/files"), Access::Write)?;
+        let info = self
+            .read_trash()
+            .await?
+            .into_iter()
+            .find(|info| info.id == id)
+            .ok_or_else(|| Error::Ssh("Trash item does not exist".into()))?;
+        self.check_access(&info.orig_path, Access::Write)?;
 
         let (tx, rx) = oneshot::channel();
         self.tx.send(SshCommand::RestoreFromTrash { id: id.to_string(), respond_to: tx }).await?;
@@ -670,6 +704,8 @@ async fn spawn(
             SshCommand::ReadSmallFile { rel_path, max_size, respond_to } => respond_to.send(sftp::read_small_file(&sftp, &home, &rel_path, max_size)).ok(),
             SshCommand::ModifyBookmarks { rel_path, add, respond_to } => respond_to.send(sftp::modify_bookmarks(&sftp, &home, &rel_path, add)).ok(),
             SshCommand::ReadBookmarks { respond_to } => respond_to.send(sftp::read_bookmarks(&sftp, &home)).ok(),
+            SshCommand::ReadTrash { respond_to } => respond_to.send(sftp::read_trash(&sftp, &home)).ok(),
+            SshCommand::DeleteFromTrash { id, respond_to } => respond_to.send(sftp::delete_from_trash(&sftp, &ssh, &home, &id)).ok(),
             SshCommand::RestoreFromTrash { id, respond_to } => respond_to.send(sftp::restore_from_trash(&sftp, &ssh, &home, &id)).ok(),
             SshCommand::SendToTrash { rel_path, respond_to } => respond_to.send(sftp::send_to_trash(&sftp, &ssh, &home, &rel_path)).ok(),
             SshCommand::Stat { rel_path, respond_to } => respond_to.send(sftp::stat(&sftp, &home, &rel_path)).ok(),

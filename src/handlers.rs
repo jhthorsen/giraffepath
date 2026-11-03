@@ -13,6 +13,7 @@ mod office;
 mod raw;
 mod search;
 mod static_files;
+mod trash;
 mod upload;
 mod webdav;
 
@@ -47,6 +48,7 @@ pub fn routes(state: super::AppState) -> axum::Router {
         "/{username}/bookmarks/{*file}",
         post(bookmarks::add).delete(bookmarks::remove),
     )
+    .route("/{username}/trash", get(trash::index).post(trash::action))
     .route("/{username}/browse", get(browse::browse_from_root))
     .route("/{username}/browse/", get(browse::browse_from_root))
     .route("/{username}/browse/{*file}", get(browse::browse))

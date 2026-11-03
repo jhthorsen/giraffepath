@@ -68,6 +68,18 @@ A web-based file browser and WebDAV server over SSH/SFTP, with OIDC authenticati
 
 Set `GIRAFFEPATH_MAX_UPLOAD_BYTES` to configure the maximum size of browser and WebDAV uploads, in bytes. It defaults to `1000000000` (1 GB); the value is read once when the first upload is handled.
 
+## Trash
+
+Deleting a file moves it to the remote user's home trash, `~/.local/share/Trash`, following the [FreeDesktop.org Trash specification](https://specifications.freedesktop.org/trash-spec/latest/): the file goes to `files/<id>` and its metadata to `info/<id>.trashinfo`, with a percent-encoded `Path=` and a `DeletionDate=` timestamp. Items trashed by other tools using that layout appear in the Trash page and can be restored or deleted permanently, and items trashed here appear in their trash.
+
+This is written to the specification and unit tested, but not yet verified against real file managers. It should work with those that implement the home trash, such as Nautilus (GNOME Files), Thunar, Nemo, PCManFM and Dolphin, and with `trash-cli`. Known limits:
+
+- Only the home trash is used. Per-volume trashes (`$topdir/.Trash-$uid`, for external or other mounted disks) are neither read nor written.
+- The `directorysizes` cache is not maintained. Other tools may recompute it.
+- `DeletionDate` has no timezone, so GiraffePath reads and writes it as UTC. Times may look shifted when the remote host is not on UTC.
+- Restoring fails if the original parent directory no longer exists, and refuses paths outside the remote home directory.
+- This is a Linux/BSD desktop convention. macOS Finder and Windows use their own trash and will not see these items.
+
 ## WebDAV credentials
 
 Open **Account** in the sidebar to create, regenerate or delete WebDAV credentials. Choose a unique connection ID such as `finder` or `phone` (1–64 lowercase letters, digits, underscores or hyphens, starting with a letter or digit). The generated app password is shown only once. Regenerating preserves the connection ID and ACL profile, and immediately invalidates the previous password. If the ID no longer exists, regenerating creates it.

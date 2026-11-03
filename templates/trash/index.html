@@ -1,0 +1,131 @@
+{% extends "layouts/browser.html" %}
+{% import "partials/file_icon.html" as macros %}
+
+{% block title %}Trash ({{ username }}){% endblock %}
+
+{% block nav_items %}
+<li>
+  <button form="trash_form" type="submit" name="operation" value="restore" disabled on:load
+    class="trash-action-restore" aria-label="Restore 0 items" data-placement="bottom"><span class="icon"
+      aria-hidden="true">&#xf0e2;</span></button>
+</li>
+<li>
+  <button form="trash_form" type="submit" name="operation" value="delete" data-confirm="Permanently delete the selected items?" disabled on:load
+    class="trash-action-delete" aria-label="Delete 0 items permanently" data-placement="bottom"><span class="icon"
+      aria-hidden="true">&#xf014;</span></button>
+</li>
+<li>
+  <button form="trash_form" type="submit" name="operation" value="delete" class="trash-action-empty" data-confirm="Permanently delete everything in the trash?" data-select-all
+    {% if items.is_empty() %}disabled{% endif %} on:load aria-label="Empty trash" title="Empty trash">
+    <span class="icon" aria-hidden="true">&#xf05e9;</span>
+  </button>
+</li>
+{% endblock %}
+
+{% block browser_content %}
+<main aria-labelledby="trash_page_title">
+  <header class="offscreen">
+    <h1 id="trash_page_title">Trash</h1>
+  </header>
+  <section class="browser-files" aria-label="Deleted files">
+    <form id="trash_form" action="/{{ username | urlencode }}/trash" method="post" on:load
+      on:submit="onTrashSubmit(evt)">
+      <table class="browser-page-files">
+        <caption class="offscreen">Deleted files in Trash</caption>
+        <thead>
+          <tr>
+            <th scope="col" class="action-select"><input id="trash_select_all" type="checkbox"
+                aria-label="Select all trash items" on:load on:change="setTrashSelection(el.checked)"></th>
+            <th scope="col" class="file-icon"><span class="offscreen">Type</span></th>
+            <th scope="col" class="name">Name</th>
+            <th scope="col" class="size">Size</th>
+            <th scope="col" class="time">Deleted</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for item in items %}
+          <tr>
+            <td class="action-select"><input type="checkbox" name="id[]" value="{{ item.id }}"
+                popovertarget="trash_files_action" data-popover-events="focus hover" aria-label="Select {{ item.file.name }}"
+                on:load on:popover:beforeopen="if (!el.checked) evt.preventDefault()" on:change="renderTrashForms()">
+            </td>
+            <td class="file-icon">
+              {{ macros::file_icon(item.file.is_dir, item.file.extension().unwrap_or_default().to_ascii_lowercase(), "") }}
+            </td>
+            <td class="name">
+              <span class="file-name" title="{{ item.file.name }}">{{ item.file.name }}</span>
+              <small class="directory" title="{{ item.original_path_display() }}">{{ item.original_path_display() }}</small>
+            </td>
+            <td class="size">{{ item.file.size_human() }}</td>
+            <td class="time">{{ item.deleted_at_human() }}</td>
+          </tr>
+          {% endfor %}
+          {% if items.is_empty() %}<tr>
+            <td colspan="5">Trash is empty.</td>
+          </tr>{% endif %}
+        </tbody>
+      </table>
+    </form>
+  </section>
+  <footer class="status-bar">{{ items.len() }} items in trash</footer>
+
+  <div id="trash_files_action" popover="auto" role="toolbar" aria-label="Actions" on:load>
+    <button form="trash_form" type="submit" name="operation" value="restore" disabled class="trash-action-restore"
+      aria-label="Restore 0 items" data-placement="bottom"><span class="icon"
+        aria-hidden="true">&#xf0e2;</span></button>
+    <button form="trash_form" type="submit" name="operation" value="delete" data-confirm="Permanently delete the selected items?" disabled class="trash-action-delete"
+      aria-label="Delete 0 items permanently" data-placement="bottom"><span class="icon"
+        aria-hidden="true">&#xf014;</span></button>
+    <span class="count">0 items</span>
+  </div>
+</main>
+<script nonce="{{ ctx.nonce }}">
+  {% include "trash/index.js" %}
+</script>
+<style nonce="{{ ctx.nonce }}">
+  .trash-action-empty .icon {
+    color: var(--pico-del-color);
+    font-size: 1.25em;
+  }
+
+  #trash_files_action {
+    background: var(--pico-dropdown-background-color);
+    border: var(--pico-border-width) solid var(--pico-dropdown-border-color);
+    border-radius: var(--pico-border-radius);
+    box-shadow: var(--pico-dropdown-box-shadow);
+    padding: calc(var(--pico-form-element-spacing-vertical) / 2) var(--pico-nav-link-spacing-horizontal);
+    position: fixed;
+    inset: auto;
+    margin: 0;
+    margin-top: -0.6em;
+    overflow: visible;
+
+    &:popover-open {
+      display: flex;
+    }
+
+    button {
+      width: auto;
+      margin: 0;
+    }
+
+    .count {
+      padding-inline: var(--pico-nav-link-spacing-horizontal);
+      white-space: nowrap;
+    }
+  }
+
+  .browser-page-files .name {
+
+    .file-name,
+    .directory {
+      display: block;
+      overflow: hidden;
+      min-width: 12rem;
+      max-width: max(12rem, calc(100vw - 38rem));
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+  }
+</style>
+{% endblock %}

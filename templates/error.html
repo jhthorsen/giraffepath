@@ -5,32 +5,68 @@
   <title>{{ status.to_string() }} - GiraffePath</title>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
   <link rel="stylesheet" href="/static/pico@2.css">
+  <style>
+    :root {
+      --pico-font-size: 16px;
+    }
+
+    .error-page {
+      display: flex;
+      flex-direction: column;
+
+      h2 {
+        border-bottom: 1px solid var(--pico-primary);
+        padding-bottom: var(--pico-spacing);
+        margin-bottom: calc(var(--pico-spacing) * 2);
+        order: -1;
+      }
+
+      footer {
+        margin-top: var(--pico-spacing);
+      }
+
+      .sidebar-brand {
+        display: flex;
+        align-items: center;
+        gap: 0.6rem;
+        margin: 0 0 1.25rem;
+        padding: 0.25rem 0.5rem;
+        color: var(--pico-color);
+        font-size: 1.4rem;
+        font-weight: 200;
+        letter-spacing: -0.02em;
+        white-space: nowrap;
+
+        svg {
+          flex: none;
+          width: 2rem;
+          height: 2.5rem;
+          color: #d99a20;
+        }
+      }
+    }
+  </style>
 </head>
 
 <body>
-  <nav class="container-fluid">
-    <ul>
-      <li><a href="/">Giraffepath</a></li>
-    </ul>
-    <ul>
-      <li><a href="/">Home</a></li>
-    </ul>
-  </nav>
+  <main class="error-page" style="max-width:40rem;margin:10vh auto">
+    <h1>{{ status.to_string() }}</h1>
 
-  <main class="container" style="max-width: 40rem; margin-top: 10vh;">
-    <article>
-      <header>
-        <h1>{{ status.to_string() }}</h1>
-      </header>
+    {% include "partials/sidebar_brand.html" %}
 
-      <p>{{ friendly }}</p>
+    <p>{{ friendly }}</p>
 
-      {% if status == StatusCode::FORBIDDEN || status == StatusCode::UNAUTHORIZED %}
-      <p><a href="/auth/login">Log in</a></p>
-      {% endif %}
-    </article>
+    {% if status == StatusCode::UNAUTHORIZED %}
+    <p><a href="/auth/login">Log in</a></p>
+    {% else %}
+    <!-- on:load is only fired if requested through batsignal.js -->
+    <footer><a href="/" role="button" data-back-text="Back" on:load="el.textContent = el.dataset.backText"
+        on:click="evt.preventDefault();history.back()">Home</a></footer>
+    {% endif %}
   </main>
+  <script src="/static/batsignal@8bec830.js"></script>
 </body>
 
 </html>

@@ -1,0 +1,111 @@
+#notifications {
+  position: fixed;
+  z-index: 1000;
+  right: max(1rem, env(safe-area-inset-right));
+  bottom: max(1rem, env(safe-area-inset-bottom));
+  display: grid;
+  gap: var(--pico-spacing);
+  width: min(24rem, calc(100vw - 2rem));
+  max-height: calc(100vh - 4rem);
+  overflow-y: auto;
+
+  .notification {
+    margin: 0;
+    padding: 0.75rem;
+    border: 1px solid var(--pico-muted-border-color);
+    border-radius: var(--pico-border-radius);
+    background: var(--pico-card-background-color);
+    box-shadow: var(--pico-dropdown-box-shadow);
+    position: relative;
+    animation: notification-enter 180ms ease-out both;
+  }
+
+  .notification.is-dismissing {
+    pointer-events: none;
+    animation: notification-exit 180ms ease-in both;
+  }
+
+  .notification-header,
+  .notification-actions {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+  }
+
+  .notification-text {
+    font-size: 0.9rem;
+    overflow-wrap: anywhere;
+    margin-bottom: 0;
+  }
+
+  .notification-overflow {
+    margin: 0;
+    padding: 0.25rem 0.5rem;
+    border-radius: var(--pico-border-radius);
+    background: var(--pico-card-background-color);
+    text-align: center;
+  }
+
+  progress {
+    margin-block: 0.5rem 0;
+  }
+
+  .notification-actions {
+    justify-content: flex-start;
+    margin-top: 0.5rem;
+
+    a,
+    button {
+      width: auto;
+      margin: 0;
+      padding: 0.25rem 0.5rem;
+    }
+  }
+
+  .notification-dismiss {
+    width: 1.5rem;
+    height: 1.5rem;
+    position: absolute;
+    top: 0;
+    right: 0;
+  }
+}
+
+@keyframes notification-enter {
+  from {
+    opacity: 0;
+    transform: translateY(0.5rem) scale(0.98);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes notification-exit {
+  from {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+
+  to {
+    opacity: 0;
+    transform: translateY(0.35rem) scale(0.98);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #notifications .notification {
+    animation-duration: 0.01ms;
+  }
+}
+
+@media (max-width: 35rem) {
+  #notifications {
+    right: max(0.5rem, env(safe-area-inset-right));
+    bottom: max(0.5rem, env(safe-area-inset-bottom));
+    width: calc(100vw - 1rem);
+  }
+}

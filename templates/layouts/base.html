@@ -14,6 +14,7 @@
   <!-- beautify ignore:start -->
   <style>
     {% include "layouts/base.css" %}
+    {% include "layouts/batsignal-plugin-notifications.css" %}
   </style>
   <!-- beautify ignore:end -->
   {% endif %}
@@ -22,6 +23,23 @@
 <body>
   {% block content %}{% endblock %}
   <dialog id="dialog"></dialog>
+  <aside id="notifications" data-max-visible="3" data-swap="keep" aria-label="Notifications" on:load
+    class="notification-area">
+    <template>
+      <article class="notification" role="group">
+        <button type="button" class="notification-dismiss link" aria-label="Dismiss notification">×</button>
+        <div class="notification-header">
+          <p class="notification-text" role="status"></p>
+        </div>
+        <progress aria-label="Progress" hidden></progress>
+        <div class="notification-actions"></div>
+      </article>
+    </template>
+    <p class="notification-overflow" hidden></p>
+  </aside>
+  <script type="text/plain" data-batsignal-plugin="notifications">
+    {% include "layouts/batsignal-plugin-notifications.js" %}
+  </script>
   <script type="text/plain" data-batsignal-plugin="keyboard">
     {% include "layouts/batsignal-plugin-keyboard.js" %}
   </script>

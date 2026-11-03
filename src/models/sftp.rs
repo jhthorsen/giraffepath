@@ -412,6 +412,142 @@ pub(super) async fn write_file_stream(
     ))
 }
 
+pub(super) async fn read_file_stream(
+    sftp: &Sftp,
+    home: &Path,
+    rel_path: &Path,
+    start: u64,
+    end: Option<u64>,
+    chunks: tokio::sync::mpsc::Sender<std::result::Result<Vec<u8>, Error>>,
+    respond_to: tokio::sync::oneshot::Sender<Result<FileEntry>>,
+) {
+    let path = home.join(rel_path);
+    let result = (|| {
+        let stat = sftp.stat(&path).map_err(|err| ioerr!(path, err))?;
+        if stat.is_dir() {
+            return Err(ioerr!(path, "Not a file"));
+        }
+        let entry = FileEntry::from_path_and_stat(home, &path, &stat)?;
+        let mut fh = sftp.open(&path).map_err(|err| ioerr!(path, err))?;
+        fh.seek(std::io::SeekFrom::Start(start))?;
+        Ok((entry, fh))
+    })();
+    let (entry, mut fh) = match result {
+        Ok(result) => result,
+        Err(error) => {
+            let _ = respond_to.send(Err(error));
+            return;
+        }
+    };
+    let _ = respond_to.send(Ok(entry.clone()));
+
+    let limit = end
+        .unwrap_or(entry.size)
+        .min(entry.size)
+        .saturating_sub(start);
+    let mut remaining = limit;
+    while remaining > 0 {
+        let mut buffer = vec![0; remaining.min(64 * 1024) as usize];
+        match fh.read(&mut buffer) {
+            Ok(0) => {
+                let _ = chunks
+                    .send(Err(ioerr!(path, "File changed during download")))
+                    .await;
+                return;
+            }
+            Ok(read) => {
+                buffer.truncate(read);
+                remaining -= read as u64;
+                if chunks.send(Ok(buffer)).await.is_err() {
+                    return;
+                }
+            }
+            Err(error) => {
+                let _ = chunks.send(Err(error.into())).await;
+                return;
+            }
+        }
+    }
+}
+
+pub(super) async fn create_directory_zip_stream(
+    sftp: &Sftp,
+    ssh: &Session,
+    home: &Path,
+    rel_path: &Path,
+    chunks: tokio::sync::mpsc::Sender<std::result::Result<Vec<u8>, Error>>,
+    respond_to: tokio::sync::oneshot::Sender<Result<FileEntry>>,
+) {
+    const MAX_ARCHIVE_SIZE: u64 = 256 * 1024 * 1024;
+    let path = home.join(rel_path);
+    let result = (|| {
+        let stat = sftp.stat(&path).map_err(|err| ioerr!(path, err))?;
+        if !stat.is_dir() {
+            return Err(ioerr!(path, "Not a directory"));
+        }
+        let entry = FileEntry::from_path_and_stat(home, &path, &stat)?;
+        let mut channel = ssh.channel_session()?;
+        let command = format!("cd -- {} && zip -r -q -1 -y - .", shell_escape(&path));
+        channel.exec(&command)?;
+        Ok((entry, channel))
+    })();
+    let (entry, mut channel) = match result {
+        Ok(result) => result,
+        Err(error) => {
+            let _ = respond_to.send(Err(error));
+            return;
+        }
+    };
+    let _ = respond_to.send(Ok(entry));
+
+    let mut total = 0u64;
+    let mut buffer = vec![0; 64 * 1024];
+    loop {
+        match channel.read(&mut buffer) {
+            Ok(0) => break,
+            Ok(read) => {
+                total = total.saturating_add(read as u64);
+                if total > MAX_ARCHIVE_SIZE {
+                    let _ = chunks
+                        .send(Err(ioerr!(
+                            path,
+                            "Directory archive exceeds 256 MiB compressed"
+                        )))
+                        .await;
+                    let _ = channel.close();
+                    return;
+                }
+                if chunks.send(Ok(buffer[..read].to_vec())).await.is_err() {
+                    return;
+                }
+            }
+            Err(error) => {
+                let _ = chunks.send(Err(error.into())).await;
+                return;
+            }
+        }
+    }
+    let mut stderr = Vec::new();
+    let _ = channel.stderr().take(4096).read_to_end(&mut stderr);
+    let exit_status = match channel.wait_close().and_then(|()| channel.exit_status()) {
+        Ok(status) => status,
+        Err(error) => {
+            let _ = chunks.send(Err(error.into())).await;
+            return;
+        }
+    };
+    if exit_status != 0 {
+        let details = String::from_utf8_lossy(&stderr);
+        let details = details.trim();
+        let message = if details.is_empty() {
+            format!("Remote zip exited with status {exit_status}")
+        } else {
+            format!("Remote zip exited with status {exit_status}: {details}")
+        };
+        let _ = chunks.send(Err(ioerr!(path, message))).await;
+    }
+}
+
 fn copy_file(ssh: &Session, from: &Path, to: &Path) -> Result<()> {
     let mut chan = ssh.channel_session()?;
 

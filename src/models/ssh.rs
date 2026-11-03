@@ -32,9 +32,22 @@ pub(super) enum SshCommand {
         end: Option<u64>,
         respond_to: oneshot::Sender<Result<(FileEntry, Vec<u8>)>>,
     },
+    ReadFileStream {
+        rel_path: PathBuf,
+        start: u64,
+        end: Option<u64>,
+        chunks: mpsc::Sender<std::result::Result<Vec<u8>, Error>>,
+        respond_to: oneshot::Sender<Result<FileEntry>>,
+    },
     CreateDirectoryZip {
         rel_path: PathBuf,
         respond_to: oneshot::Sender<Result<(FileEntry, Vec<u8>)>>,
+    },
+    CreateDirectoryZipStream {
+        rel_path: PathBuf,
+        chunks: mpsc::Sender<std::result::Result<Vec<u8>, Error>>,
+        respond_to: oneshot::Sender<Result<FileEntry>>,
+        permit: tokio::sync::SemaphorePermit<'static>,
     },
     ReadAcl {
         name: String,
@@ -274,6 +287,90 @@ impl SshCommander {
             .map_err(|_| Error::Ssh("Failed to receive directory archive".into()))?
     }
 
+    pub async fn create_directory_zip_stream(
+        &self,
+        rel_path: &Path,
+    ) -> Result<(
+        FileEntry,
+        mpsc::Receiver<std::result::Result<Vec<u8>, Error>>,
+    )> {
+        static ARCHIVE_LIMITER: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
+        let permit = ARCHIVE_LIMITER
+            .acquire()
+            .await
+            .map_err(|_| Error::Ssh("Directory archive service is unavailable".into()))?;
+        let rel_path = clean_path(rel_path);
+        self.check_access(&rel_path, Access::ReadDir)?;
+        const MAX_ARCHIVE_ENTRIES: usize = 10_000;
+        const MAX_ARCHIVE_INPUT_SIZE: u64 = 1024 * 1024 * 1024;
+        let mut pending = vec![rel_path.clone()];
+        let mut entries = 0usize;
+        let mut input_size = 0u64;
+        while let Some(dir) = pending.pop() {
+            for file in self.read_dir(&dir).await? {
+                entries += 1;
+                if entries > MAX_ARCHIVE_ENTRIES {
+                    return Err(Error::Ssh(
+                        "Directory archive exceeds 10,000 entries".into(),
+                    ));
+                }
+                if file.is_dir {
+                    pending.push(PathBuf::from(&file.rel_path));
+                } else {
+                    self.check_access(Path::new(&file.rel_path), Access::ReadFile)?;
+                    input_size = input_size.saturating_add(file.size);
+                    if input_size > MAX_ARCHIVE_INPUT_SIZE {
+                        return Err(Error::Ssh(
+                            "Directory archive exceeds 1 GiB uncompressed".into(),
+                        ));
+                    }
+                }
+            }
+        }
+        let (chunks_tx, chunks_rx) = mpsc::channel(4);
+        let (tx, rx) = oneshot::channel();
+        self.tx
+            .send(SshCommand::CreateDirectoryZipStream {
+                rel_path,
+                chunks: chunks_tx,
+                respond_to: tx,
+                permit,
+            })
+            .await?;
+        let file = rx
+            .await
+            .map_err(|_| Error::Ssh("Failed to receive directory archive metadata".into()))??;
+        Ok((file, chunks_rx))
+    }
+
+    pub async fn read_file_stream(
+        &self,
+        rel_path: &Path,
+        start: u64,
+        end: Option<u64>,
+    ) -> Result<(
+        FileEntry,
+        mpsc::Receiver<std::result::Result<Vec<u8>, Error>>,
+    )> {
+        let rel_path = clean_path(rel_path);
+        self.check_access(&rel_path, Access::ReadFile)?;
+        let (chunks_tx, chunks_rx) = mpsc::channel(4);
+        let (tx, rx) = oneshot::channel();
+        self.tx
+            .send(SshCommand::ReadFileStream {
+                rel_path,
+                start,
+                end,
+                chunks: chunks_tx,
+                respond_to: tx,
+            })
+            .await?;
+        let file = rx
+            .await
+            .map_err(|_| Error::Ssh("Failed to receive download metadata".into()))??;
+        Ok((file, chunks_rx))
+    }
+
     pub async fn download_target(&self, rel_path: &Path) -> Result<FileEntry> {
         let rel_path = clean_path(rel_path);
         if self.check_access(&rel_path, Access::ReadDir).is_err() {
@@ -362,6 +459,7 @@ impl SshCommander {
         let (tx, rx) = oneshot::channel();
         self.tx.send(SshCommand::ReadChunk { rel_path, start, end, respond_to: tx }).await?;
         rx.await.map_err(|_| Error::Ssh("Failed to receive ReadChunk".into()))?
+
     }
 
     #[rustfmt::skip]
@@ -517,6 +615,8 @@ async fn spawn(mut rx: mpsc::Receiver<SshCommand>, ssh: ssh2::Session) -> Result
             SshCommand::MakeDir { rel_path, mode, respond_to } => respond_to.send(sftp::make_dir(&sftp, &home, &rel_path, mode)).ok(),
             SshCommand::MoveTo { rel_path, to, respond_to } => respond_to.send(sftp::move_to(&sftp, &ssh, &home, &rel_path, &to)).ok(),
             SshCommand::ReadChunk { rel_path, start, end, respond_to } => respond_to.send(sftp::read_chunk(&sftp, &home, &rel_path, start, end)).ok(),
+            SshCommand::ReadFileStream { rel_path, start, end, chunks, respond_to } => { sftp::read_file_stream(&sftp, &home, &rel_path, start, end, chunks, respond_to).await; None },
+            SshCommand::CreateDirectoryZipStream { rel_path, chunks, respond_to, permit: _permit } => { sftp::create_directory_zip_stream(&sftp, &ssh, &home, &rel_path, chunks, respond_to).await; None },
             SshCommand::CreateDirectoryZip { rel_path, respond_to } => respond_to.send(sftp::create_directory_zip(&sftp, &ssh, &home, &rel_path)).ok(),
             SshCommand::ReadAcl { name, respond_to } => respond_to.send(sftp::read_acl(&sftp, &home, &name)).ok(),
             SshCommand::ReadDir { rel_path, respond_to } => respond_to.send(sftp::read_dir(&sftp, &home, &rel_path)).ok(),

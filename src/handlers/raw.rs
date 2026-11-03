@@ -1,6 +1,9 @@
 use crate::AppState;
 use crate::helpers::*;
+use axum::body::Body;
 use axum::http::{HeaderMap, StatusCode, header};
+use futures_util::stream;
+use std::io;
 use std::path::PathBuf;
 
 const MAX_CHUNK_SIZE: u64 = 2 * 1024 * 1024;
@@ -24,8 +27,13 @@ pub async fn get(
     let ssh = app.ssh_connection_pool.open(&username, "web").await?;
     let target = ssh.download_target(&PathBuf::from(&rel_path)).await?;
     if target.is_dir {
-        let (directory, archive) = ssh.create_directory_zip(&PathBuf::from(&rel_path)).await?;
-        let mut response = (StatusCode::OK, archive).into_response();
+        let (directory, chunks) = ssh
+            .create_directory_zip_stream(&PathBuf::from(&rel_path))
+            .await?;
+        let body = Body::from_stream(stream::unfold(chunks, |mut chunks| async move {
+            chunks.recv().await.map(|chunk| (map_chunk(chunk), chunks))
+        }));
+        let mut response = (StatusCode::OK, body).into_response();
         response.headers_mut().insert(
             header::CONTENT_TYPE,
             header::HeaderValue::from_static("application/zip"),
@@ -44,20 +52,41 @@ pub async fn get(
 
     let range = parse_range_header(&headers);
     let (start, end) = match range {
-        Some((start, end)) => (start, Some(end.unwrap_or(start + MAX_CHUNK_SIZE))),
-        None => (0, None),
+        Some((start, end)) => (
+            start,
+            end.unwrap_or_else(|| start.saturating_add(MAX_CHUNK_SIZE)),
+        ),
+        None => (0, target.size),
     };
-    let (file, content) = ssh
-        .read_chunk(&PathBuf::from(&rel_path), start, end)
+    if range.is_some() && (start >= target.size || end <= start) {
+        let mut response = StatusCode::RANGE_NOT_SATISFIABLE.into_response();
+        if let Ok(value) = format!("bytes */{}", target.size).parse() {
+            response.headers_mut().insert(header::CONTENT_RANGE, value);
+        }
+        return Ok(response);
+    }
+    let (file, chunks) = ssh
+        .read_file_stream(&PathBuf::from(&rel_path), start, Some(end))
         .await?;
+    if range.is_some() && start >= file.size {
+        let mut response = StatusCode::RANGE_NOT_SATISFIABLE.into_response();
+        if let Ok(value) = format!("bytes */{}", file.size).parse() {
+            response.headers_mut().insert(header::CONTENT_RANGE, value);
+        }
+        return Ok(response);
+    }
+    let end = end.min(file.size);
 
     let status = match range.is_some() {
         true => StatusCode::PARTIAL_CONTENT,
         false => StatusCode::OK,
     };
 
-    let content_len = content.len() as u64;
-    let mut response = (status, content).into_response();
+    let content_len = end.saturating_sub(start);
+    let body = Body::from_stream(stream::unfold(chunks, |mut chunks| async move {
+        chunks.recv().await.map(|chunk| (map_chunk(chunk), chunks))
+    }));
+    let mut response = (status, body).into_response();
 
     if let Ok(ct) = header::HeaderValue::from_str(file.guess_mime().as_ref()) {
         response.headers_mut().insert(header::CONTENT_TYPE, ct);
@@ -82,8 +111,20 @@ pub async fn get(
             response.headers_mut().insert(header::CONTENT_RANGE, val);
         }
     }
+    if let Ok(value) = content_len.to_string().parse() {
+        response.headers_mut().insert(header::CONTENT_LENGTH, value);
+    }
 
     Ok(response)
+}
+
+fn map_chunk(
+    chunk: std::result::Result<Vec<u8>, crate::models::error::Error>,
+) -> io::Result<Vec<u8>> {
+    chunk.map_err(|error| {
+        tracing::error!(%error, "Download stream failed");
+        io::Error::other(error.to_string())
+    })
 }
 
 fn parse_range_header(headers: &HeaderMap) -> Option<(u64, Option<u64>)> {

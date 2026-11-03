@@ -3,6 +3,8 @@ use crate::helpers::*;
 use crate::models::ssh::{SshCommander, UploadPolicy};
 use axum::body::Body;
 use axum::http::{HeaderMap, Method, StatusCode, header};
+use futures_util::stream;
+use std::io;
 use std::path::{Path as FsPath, PathBuf};
 
 type DavResult = Result<Response, Response>;
@@ -135,15 +137,20 @@ async fn respond_to_delete(ssh: &SshCommander, rel_path: &str) -> DavResult {
 }
 
 async fn respond_to_get(ssh: &SshCommander, rel_path: &str) -> DavResult {
-    // TODO Add streaming of response
-    let Ok((file, content)) = ssh
-        .read_small_file(&PathBuf::from(rel_path), u64::MAX)
+    let Ok((file, chunks)) = ssh
+        .read_file_stream(&PathBuf::from(rel_path), 0, None)
         .await
     else {
         return Ok((StatusCode::NOT_FOUND, "File not found").into_response());
     };
 
-    let mut response = (StatusCode::OK, content).into_response();
+    let body = Body::from_stream(stream::unfold(chunks, |mut chunks| async move {
+        chunks
+            .recv()
+            .await
+            .map(|chunk| (map_download_chunk(chunk), chunks))
+    }));
+    let mut response = (StatusCode::OK, body).into_response();
     if let Ok(ct) = header::HeaderValue::from_str(file.guess_mime().as_ref()) {
         response.headers_mut().insert(header::CONTENT_TYPE, ct);
     }
@@ -152,11 +159,14 @@ async fn respond_to_get(ssh: &SshCommander, rel_path: &str) -> DavResult {
             .headers_mut()
             .insert(header::CONTENT_DISPOSITION, cd);
     }
+    if let Ok(value) = file.size.to_string().parse() {
+        response.headers_mut().insert(header::CONTENT_LENGTH, value);
+    }
     Ok(response)
 }
 
 async fn respond_to_head(ssh: &SshCommander, rel_path: &str) -> DavResult {
-    let Ok((file, _)) = ssh.read_chunk(&PathBuf::from(rel_path), 0, Some(1)).await else {
+    let Ok(file) = ssh.stat_file(&PathBuf::from(rel_path)).await else {
         return Ok((StatusCode::NOT_FOUND, "File not found").into_response());
     };
 
@@ -169,7 +179,19 @@ async fn respond_to_head(ssh: &SshCommander, rel_path: &str) -> DavResult {
             .headers_mut()
             .insert(header::CONTENT_DISPOSITION, cd);
     }
+    if let Ok(value) = file.size.to_string().parse() {
+        response.headers_mut().insert(header::CONTENT_LENGTH, value);
+    }
     Ok(response)
+}
+
+fn map_download_chunk(
+    chunk: std::result::Result<Vec<u8>, crate::models::error::Error>,
+) -> io::Result<Vec<u8>> {
+    chunk.map_err(|error| {
+        tracing::error!(%error, "WebDAV download stream failed");
+        io::Error::other(error.to_string())
+    })
 }
 
 async fn respond_to_mkcol(ssh: &SshCommander, rel_path: &str) -> DavResult {

@@ -240,9 +240,13 @@ impl SshCommander {
             .map_err(|_| Error::Ssh("Failed to receive ModifyBookmarks".into()))?
     }
 
-    fn check_access(&self, rel_path: &Path, level: Access) -> Result<()> {
+    pub fn can_access(&self, rel_path: &Path, level: Access) -> bool {
         let acl = self.acl.read().unwrap();
-        match acl.find_rule(rel_path).check(level) {
+        acl.find_rule(rel_path).check(level)
+    }
+
+    fn check_access(&self, rel_path: &Path, level: Access) -> Result<()> {
+        match self.can_access(rel_path, level) {
             true => Ok(()),
             false => Err(Error::Acl((
                 rel_path.to_string_lossy().to_string(),

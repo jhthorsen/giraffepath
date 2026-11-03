@@ -1,5 +1,6 @@
 use crate::helpers::*;
-use std::path::PathBuf;
+use crate::models::acl::Access;
+use std::{collections::HashSet, path::PathBuf};
 
 #[derive(Template)]
 #[template(path = "browse/index.html")]
@@ -11,6 +12,7 @@ pub struct Page {
     summary: crate::models::file_entry::FileSummary,
     rel_dir: String,
     bookmarked_paths: Vec<String>,
+    denied_directories: HashSet<String>,
 }
 
 pub async fn browse(
@@ -35,6 +37,13 @@ pub async fn browse(
         .into_iter()
         .filter(|f| !f.name.starts_with('.'))
         .collect();
+    let denied_directories = files
+        .iter()
+        .filter(|file| {
+            file.is_dir && !ssh.can_access(PathBuf::from(&file.rel_path).as_path(), Access::ReadDir)
+        })
+        .map(|file| file.rel_path.clone())
+        .collect();
     let summary = crate::models::file_entry::FileSummary::from_entries(files.iter());
 
     let page = Page {
@@ -43,6 +52,7 @@ pub async fn browse(
         breadcrumbs: super::Breadcrumb::make_breadcrumbs(&rel_dir),
         rel_dir,
         bookmarked_paths,
+        denied_directories,
         files,
         summary,
     };

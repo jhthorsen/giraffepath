@@ -53,7 +53,7 @@
         <tr>
           <th scope="col" class="action-select">
             <input type="checkbox" aria-label="Select all files" on:load on:change="
-            $(`tbody input[type=checkbox][name='id[]']`, i => i.checked = el.checked)
+            $(`tbody input[type=checkbox][name='id[]']:not(:disabled)`, i => i.checked = el.checked)
             renderBrowserForms()">
           </th>
           <th scope="col" class="name">Name</th>
@@ -69,7 +69,7 @@
         <tr data-rel-path="{{ file.rel_path }}">
           <td class="action-select">
             <input type="checkbox" form="browser_trash_form" name="id[]" value="{{ file.rel_path }}"
-              aria-label="Select {{ file.name }}" on:load on:change="renderBrowserForms()"
+              aria-label="Select {{ file.name }}" {% if denied_directories.contains(file.rel_path.as_str()) %}disabled{% endif %} on:load on:change="renderBrowserForms()"
               on:click="if (evt.detail) browserFilesAction.show(el, el.checked)">
           </td>
           <td class="name">
@@ -80,19 +80,25 @@
                 autocomplete="off" required on:load on:blur="toggleBrowserRename(el.closest('tr'), false)"
                 on:keydown="if (evt.key === 'Escape') { evt.preventDefault(); abortBrowserRename(el.closest('tr')) }">
             </form>
+            {% if denied_directories.contains(file.rel_path.as_str()) %}
+            <span class="action-browse denied-directory" aria-disabled="true" title="You do not have access to this directory">
+              {{ macros::file_icon(file.is_dir, file.extension().unwrap_or_default().to_ascii_lowercase()) }}
+              {{ file.name }} <span class="access-denied" aria-label="Access denied">&#128274;</span></span>
+            {% else %}
             <a href="/{{ username | urlencode }}/{% if file.is_dir %}browse{% else %}blob{% endif %}/{{ file.rel_path | urlencode }}"
               class="action-{% if file.is_dir %}browse{% else %}blob{% endif %}" title="{{ file.name }}">
               {{ macros::file_icon(file.is_dir, file.extension().unwrap_or_default().to_ascii_lowercase()) }}
               {{ file.name }}</a>
+            {% endif %}
           </td>
           <td class="action-rename">
-            <button type="button" aria-label="Rename {{ file.name }}" on:load on:mousedown="evt.preventDefault()"
+            <button type="button" aria-label="Rename {{ file.name }}" {% if denied_directories.contains(file.rel_path.as_str()) %}disabled{% endif %} on:load on:mousedown="evt.preventDefault()"
               on:click="toggleBrowserRename(el.closest('tr'))" data-kbd="r:browserRename"><span class="icon"
                 aria-hidden="true">&#xf044;</span></button>
           </td>
           <td class="action-bookmark">
             <form action="/{{ username | urlencode }}/bookmarks/{{ file.rel_path | urlencode }}">
-              <button type="button"
+              <button type="button" {% if denied_directories.contains(file.rel_path.as_str()) %}disabled{% endif %}
                 aria-label="{% if bookmarked_paths.contains(&file.rel_path) %}Remove bookmark for{% else %}Add bookmark for{% endif %} {{ file.name }}"
                 on:load
                 on:click="evt.preventDefault(); ctx.fetch(el.form.action, {method: '{% if bookmarked_paths.contains(&file.rel_path) %}DELETE{% else %}POST{% endif %}'}).then(response => { if (response?.ok) ctx.dispatch(document.getElementById('browse-sidebar'), 'refresh-bookmarks') })"><span
@@ -102,9 +108,14 @@
           </td>
           <td class="size">{{ file.size_human() }}</td>
           <td class="action-download">
+            {% if denied_directories.contains(file.rel_path.as_str()) %}
+            <button type="button" disabled aria-label="Download unavailable for {{ file.name }}"
+              title="You do not have access to this directory"><span class="icon" aria-hidden="true">&#xf019;</span></button>
+            {% else %}
             <a href="/{{ username | urlencode }}/raw/{{ file.rel_path | urlencode }}?dl=true" download
               aria-label="Download {{ file.name }}{% if file.is_dir %} as ZIP{% endif %}"><span class="icon"
                 aria-hidden="true">&#xf019;</span></a>
+            {% endif %}
           </td>
           <td class="time">{{ file.mtime_human() }}</td>
         </tr>
@@ -179,10 +190,10 @@
       }))
     },
     options() {
-      return $('tbody input[type=checkbox][name="id[]"]', i => i.value)
+      return $('tbody input[type=checkbox][name="id[]"]:not(:disabled)', i => i.value)
     },
     selected() {
-      return $('tbody input[type=checkbox][name="id[]"]:checked', i => i.value)
+      return $('tbody input[type=checkbox][name="id[]"]:checked:not(:disabled)', i => i.value)
     },
   }
 
@@ -222,12 +233,14 @@
     const row = evt.target.closest('tr[data-rel-path]')
     if (!rows.length) return
     const index = row ? rows.indexOf(row) : (direction < 0 ? rows.length : -1)
-    const next = rows[Math.max(0, Math.min(rows.length - 1, index + direction))]
-    const link = next && $(next, 'td.name a')
-    if (!link) return
-    evt.preventDefault()
-    link.focus({preventScroll: true})
-    next.scrollIntoView({block: 'nearest'})
+    for (let i = index + direction; i >= 0 && i < rows.length; i += direction) {
+      const link = $(rows[i], 'td.name a')
+      if (!link) continue
+      evt.preventDefault()
+      link.focus({preventScroll: true})
+      rows[i].scrollIntoView({block: 'nearest'})
+      return
+    }
   }
 
   function browserOpen(evt) {
@@ -238,7 +251,7 @@
   function browserToggleSelection(evt) {
     const row = evt.target.closest('tr[data-rel-path]')
     const checkbox = row && $(row, 'input[type="checkbox"][name="id[]"]')
-    if (!checkbox) return
+    if (!checkbox || checkbox.disabled) return
     evt.preventDefault()
     checkbox.checked = !checkbox.checked
     checkbox.dispatchEvent(new Event('change', {bubbles: true}))
@@ -254,7 +267,7 @@
 
   function browserSelectAll(evt) {
     evt.preventDefault()
-    $('tbody input[type="checkbox"][name="id[]"]', i => i.checked = true)
+    $('tbody input[type="checkbox"][name="id[]"]:not(:disabled)', i => i.checked = true)
     renderBrowserForms()
   }
 
@@ -316,12 +329,14 @@
     const $input = $($form, 'input[type="text"]')
     $form.hidden = true
     $input.value = $input.defaultValue
-    $($tr, 'td.name a').hidden = false
+    const $link = $($tr, 'td.name a')
+    if ($link) $link.hidden = false
     $($tr, 'td.action-rename .icon').textContent = '\uf044'
   }
 
   function toggleBrowserRename($tr, edit) {
     const $form = $($tr, 'td.name form')
+    if (!$($tr, 'td.name a')) return
     if (edit == undefined) edit = $form.hidden
 
     const $input = $($form, 'input[type="text"]')

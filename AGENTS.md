@@ -22,6 +22,9 @@
 - Avoid tests coupled to exact HTML markup, layout, or handler strings; markup changes frequently. Test observable behavior and security properties instead.
 
 ## Batsignal.js frontend conventions
+- Page-specific styles may remain in inline `<style>` blocks in HTML templates, including `index.html`.
+- Put JavaScript implementations in separate files alongside their HTML template, such as `index.js` or `batsignal-plugin-name.js` in the same directory as `index.html`. Short `on:*` attribute handlers may remain inline.
+- Include those JavaScript files using `{% include "directory/file.js" %}` inside the template's `<script>` tags, preserving CSP nonces and inert plugin script types where applicable.
 - Use underscores in application-defined HTML `id` and form-control `name` values; use hyphens in CSS class names. Preserve names required by external protocols.
 - Prefer nested CSS selectors over repeating parent selectors in separate rules.
 - Every element using an `on:*` handler must also have `on:load`; batsignal initializes and binds handlers only for elements with `on:load`.
@@ -35,6 +38,7 @@
 
 ## JavaScript validation
 - These rules apply to application-authored JavaScript, not vendored or minified files.
+- Define JSDoc types where needed for function parameters, return values, state, DOM elements, and plugin contexts. Reuse existing shared types rather than duplicating definitions.
 - Do not load JavaScript from external hosts. Download and bundle JavaScript dependencies locally; dependencies must use the MIT license.
 - Do not use const or let in the global scope of a template <script>; use them inside functions or other scopes.
 - Avoid adding state to window or document. Global functions needed by template event handlers are fine.

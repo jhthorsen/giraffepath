@@ -1,0 +1,80 @@
+/**
+ * @param {KeyboardEvent} evt
+ * @returns {void}
+ */
+function handleBlobPageEscape(evt) {
+  const target = /** @type {Element} */ (evt.target)
+  if (target.matches('button, audio, video') && !target.closest('.media-wrapper label')) return
+  /** @type {HTMLInputElement|null} */
+  const zoom = $('main.blob-page input[type="checkbox"]')
+  if (!zoom?.checked) return
+  evt.preventDefault()
+  zoom.checked = false
+}
+
+/**
+ * @param {HTMLElement} $code_block Code element with data-ext and data-mime attributes.
+ * @returns {Promise<void>}
+ */
+async function highlightBlobSourceCode($code_block) {
+  try {
+    const {codeToHtml, bundledLanguages} = await import('https://esm.sh/shiki@1.0.0')
+    const ext = $code_block.dataset.ext
+    const mime = $code_block.dataset.mime.replace(/x-/, '')
+    const lang = mime in bundledLanguages ? mime : ext in bundledLanguages ? ext : 'plaintext'
+    const theme = 'tokyo-night'
+    const $pre = $code_block.closest('pre') || $code_block
+    $pre.outerHTML = await codeToHtml($code_block.innerText, {lang, theme})
+  } catch (err) {
+    console.error($code_block, err)
+  }
+}
+
+/**
+ * @param {HTMLAudioElement} $audio Audio element beside the visualization canvas.
+ * @returns {number} Interval ID to clear when playback pauses or ends.
+ */
+function visualizeBlobAudio($audio) {
+  const fps = 24
+  const context = new AudioContext()
+  const src = context.createMediaElementSource($audio)
+  const analyser = context.createAnalyser()
+
+  src.connect(analyser)
+  analyser.connect(context.destination)
+  analyser.fftSize = 256
+
+  const canvas = /** @type {HTMLCanvasElement} */ (
+    /** @type {ParentNode} */ ($audio.parentNode).querySelector('canvas')
+  )
+  const ctx = canvas.getContext('2d')
+  const bufferLength = analyser.frequencyBinCount
+  const dataArray = new Uint8Array(bufferLength)
+
+  return setInterval(() => {
+    const dpr = window.devicePixelRatio || 1
+    const width = canvas.clientWidth
+    const height = canvas.clientHeight
+    if (width && height && (canvas.width !== width * dpr || canvas.height !== height * dpr)) {
+      canvas.width = width * dpr
+      canvas.height = height * dpr
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+    }
+
+    analyser.getByteFrequencyData(dataArray)
+    ctx.clearRect(0, 0, width, height)
+
+    const barWidth = (width / bufferLength) * 2.5
+    let x = 0
+    for (let i = 0; i < bufferLength; i++) {
+      const barHeight = dataArray[i]
+      const r = barHeight + (25 * (i / bufferLength))
+      const g = 250 * (i / bufferLength)
+      const b = 50
+
+      ctx.fillStyle = 'rgb(' + r + ',' + g + ',' + b + ')'
+      ctx.fillRect(x, height - barHeight, barWidth, barHeight)
+      x += barWidth + 1
+    }
+  }, 1000 / fps)
+}

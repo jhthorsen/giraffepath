@@ -69,8 +69,9 @@
         <tr data-rel-path="{{ file.rel_path }}">
           <td class="action-select">
             <input type="checkbox" form="browser_trash_form" name="id[]" value="{{ file.rel_path }}"
-              aria-label="Select {{ file.name }}" {% if denied_directories.contains(file.rel_path.as_str()) %}disabled{% endif %} on:load on:change="renderBrowserForms()"
-              on:click="if (evt.detail) browserFilesAction.show(el, el.checked)">
+              popovertarget="browser_files_action" data-popover-events="focus hover" aria-label="Select {{ file.name }}"
+              on:load on:popover:beforeopen="if (!el.checked) evt.preventDefault()" on:change="renderBrowserForms()"
+              {% if denied_directories.contains(file.rel_path.as_str()) %}disabled{% endif %}>
           </td>
           <td class="name">
             <form action="/{{ username | urlencode }}/actions/move_to/{{ rel_dir | urlencode }}" method="post"
@@ -81,7 +82,8 @@
                 on:keydown="if (evt.key === 'Escape') { evt.preventDefault(); abortBrowserRename(el.closest('tr')) }">
             </form>
             {% if denied_directories.contains(file.rel_path.as_str()) %}
-            <span class="action-browse denied-directory" aria-disabled="true" title="You do not have access to this directory">
+            <span class="action-browse denied-directory" aria-disabled="true"
+              title="You do not have access to this directory">
               {{ macros::file_icon(file.is_dir, file.extension().unwrap_or_default().to_ascii_lowercase()) }}
               {{ file.name }} <span class="access-denied" aria-label="Access denied">&#128274;</span></span>
             {% else %}
@@ -92,9 +94,10 @@
             {% endif %}
           </td>
           <td class="action-rename">
-            <button type="button" aria-label="Rename {{ file.name }}" {% if denied_directories.contains(file.rel_path.as_str()) %}disabled{% endif %} on:load on:mousedown="evt.preventDefault()"
-              on:click="toggleBrowserRename(el.closest('tr'))" data-kbd="r:browserRename"><span class="icon"
-                aria-hidden="true">&#xf044;</span></button>
+            <button type="button" aria-label="Rename {{ file.name }}"
+              {% if denied_directories.contains(file.rel_path.as_str()) %}disabled{% endif %} on:load
+              on:mousedown="evt.preventDefault()" on:click="toggleBrowserRename(el.closest('tr'))"
+              data-kbd="r:browserRename"><span class="icon" aria-hidden="true">&#xf044;</span></button>
           </td>
           <td class="action-bookmark">
             <form action="/{{ username | urlencode }}/bookmarks/{{ file.rel_path | urlencode }}">
@@ -110,7 +113,8 @@
           <td class="action-download">
             {% if denied_directories.contains(file.rel_path.as_str()) %}
             <button type="button" disabled aria-label="Download unavailable for {{ file.name }}"
-              title="You do not have access to this directory"><span class="icon" aria-hidden="true">&#xf019;</span></button>
+              title="You do not have access to this directory"><span class="icon"
+                aria-hidden="true">&#xf019;</span></button>
             {% else %}
             <a href="/{{ username | urlencode }}/raw/{{ file.rel_path | urlencode }}?dl=true" download
               aria-label="Download {{ file.name }}{% if file.is_dir %} as ZIP{% endif %}"><span class="icon"
@@ -132,9 +136,7 @@
     {{ summary.files + summary.directories }} items — {% include "partials/file_summary.html" %}
   </footer>
 
-  <div id="browser_files_action" data-open="false" role="toolbar" aria-label="Actions" on:load
-    on:focusin="browserFilesAction.show(el)" on:focusout="browserFilesAction.hide(el)"
-    on:mouseover="browserFilesAction.show(el)" on:mouseout="browserFilesAction.hide(el)">
+  <div id="browser_files_action" popover="auto" role="toolbar" aria-label="Actions" on:load>
     {{ browser_action_button("copy", "") }}
     {{ browser_action_button("move", "") }}
     <button form="browser_trash_form" type="submit" disabled class="link browser-action-trash"
@@ -163,17 +165,13 @@
     border-radius: var(--pico-border-radius);
     box-shadow: var(--pico-dropdown-box-shadow);
     padding: calc(var(--pico-form-element-spacing-vertical) / 2) var(--pico-nav-link-spacing-horizontal);
-    margin: -0.5rem var(--pico-nav-link-spacing-horizontal);
-    display: flex;
     position: fixed;
-    left: -1000px;
-    top: -1000px;
-    z-index: 2;
-    transition: opacity var(--pico-transition);
+    inset: auto;
+    margin: 0;
+    overflow: visible;
 
-    &[data-open="false"] {
-      opacity: 0;
-      pointer-events: none;
+    &:popover-open {
+      display: flex;
     }
 
     button {

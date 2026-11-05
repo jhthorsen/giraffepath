@@ -25,6 +25,9 @@
   <script type="text/plain" data-batsignal-plugin="keyboard">
     {% include "layouts/batsignal-plugin-keyboard.js" %}
   </script>
+  <script type="text/plain" data-batsignal-plugin="enhanced-popover">
+    {% include "layouts/batsignal-plugin-enhanced-popover.js" %}
+  </script>
 
   {% if ctx.csr == false %}
   <script nonce="{{ ctx.nonce }}" src="/static/batsignal@8bec830.js"></script>

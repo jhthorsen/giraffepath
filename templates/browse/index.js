@@ -1,15 +1,6 @@
 /** @typedef {import('../../static/batsignal.types.js').BatsignalContext} BrowserContext */
 /** @typedef {'copy'|'move'} BrowserOperation */
 /**
- * Floating toolbar state, populated when a file checkbox is clicked.
- * @typedef {object} BrowserFilesAction
- * @property {HTMLElement} [popover]
- * @property {HTMLInputElement} [prev]
- * @property {number} [tid] Pending hide timer.
- * @property {() => void} hide
- * @property {(el: HTMLElement & {checked?: boolean}, show?: boolean) => void} show
- */
-/**
  * File paths saved in session storage for a later copy or move.
  * @typedef {object} BrowserSelection
  * @property {BrowserOperation} operation
@@ -20,35 +11,6 @@
  * @property {() => string[]} options Selectable file paths.
  * @property {() => string[]} selected Currently checked file paths.
  */
-
-/** @type {BrowserFilesAction} */
-window.browserFilesAction = {
-  /** @returns {void} */
-  hide() {
-    if (!this.popover) return
-    clearTimeout(browserFilesAction.tid)
-    browserFilesAction.tid = setTimeout(() => {
-      this.popover.dataset.open = 'false'
-    }, 150)
-  },
-  /**
-   * @param {HTMLElement & {checked?: boolean}} el Checkbox or toolbar element.
-   * @param {boolean} [show=true]
-   * @returns {void}
-   */
-  show(el, show = true) {
-    if (!this.popover) this.popover = $('#browser_files_action')
-    if (show === false) return this.hide()
-    if (el.checked || this.popover == el) clearTimeout(browserFilesAction.tid)
-    if (!el.checked) return
-    const pos = el.getBoundingClientRect()
-    this.popover = $('#browser_files_action')
-    this.popover.dataset.open = 'true'
-    this.popover.style.top = pos.top + 'px'
-    this.popover.style.left = pos.right + 'px'
-    this.prev = /** @type {HTMLInputElement} */ (el)
-  },
-}
 
 /** @type {BrowserSelection} */
 window.browserSelection = {

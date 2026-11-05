@@ -8,9 +8,8 @@
       {% block nav_items %}{% endblock %}
     </ul>
   </nav>
-  <aside id="browse-sidebar" data-swap="keep" data-src="/{{ username | urlencode }}/bookmarks?sidebar=true"
-    aria-label="Browse locations" on:load="ctx.fetch(el.dataset.src)"
-    on:refresh-bookmarks="ctx.fetch(el.dataset.src)">
+  <aside id="file_browser_sidebar" data-swap="keep" data-src="/{{ username | urlencode }}/bookmarks?sidebar=true"
+    aria-label="Browse locations" on:load="ctx.fetch(el.dataset.src)" on:refresh-bookmarks="ctx.fetch(el.dataset.src)">
     {% include "partials/sidebar_brand.html" %}
     <p class="placeholder">Loading locations…</p>
   </aside>
@@ -49,7 +48,7 @@
     }
   }
 
-  #browse-sidebar {
+  #file_browser_sidebar {
     grid-column: 1;
     grid-row: 1 / -1;
     min-height: 0;
@@ -118,7 +117,7 @@
     }
   }
 
-  .browser-main {
+  .browser-shell > main {
     grid-column: 2;
     grid-row: 2;
     display: flex;
@@ -137,7 +136,7 @@
     overflow: auto;
   }
 
-  .browser-summary {
+  .status-bar {
     flex: none;
     padding: 0.5rem var(--pico-spacing);
     border-top: var(--pico-border-width) solid var(--pico-muted-border-color);
@@ -266,12 +265,12 @@
       grid-row: 1;
     }
 
-    #browse-sidebar {
+    #file_browser_sidebar {
       grid-column: 1;
       grid-row: 2;
     }
 
-    .browser-main {
+    .browser-shell > main {
       grid-column: 1;
       grid-row: 3;
     }

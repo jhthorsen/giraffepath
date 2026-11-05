@@ -17,12 +17,30 @@
 - Keep remote filesystem operations in `src/models/sftp.rs`.
 - Keep the resolved remote home directory internal to the SFTP model. Do not expose it through `SshCommander` or use a guessed home path.
 
-## Batsignal.js frontend conventions
+## Testing conventions
 
+- Avoid tests coupled to exact HTML markup, layout, or handler strings; markup changes frequently. Test observable behavior and security properties instead.
+
+## Batsignal.js frontend conventions
+- Use underscores in application-defined HTML `id` and form-control `name` values; use hyphens in CSS class names. Preserve names required by external protocols.
+- Prefer nested CSS selectors over repeating parent selectors in separate rules.
 - Every element using an `on:*` handler must also have `on:load`; batsignal initializes and binds handlers only for elements with `on:load`.
 - Use `on:load="..."` for per-element setup and `on:destroy` to clean up resources not managed by batsignal. Prefer `ctx.listen(target, event, callback)` for listeners outside the element so they are removed with its lifecycle.
 - Add custom behavior as an inert `<script type="text/plain" data-batsignal-plugin="name">` containing a plugin object expression. Put plugin scripts before the batsignal script for initial setup; implement `init(el, ctx)` for matching initialized elements. Do not expect a public batsignal `init` method; use `ctx.init(root)` for newly created DOM that needs initialization.
 - In attribute handlers, `ctx.fetch(url, options)` is batsignal’s fetch helper. It injects configured fetch headers and dispatches response events; HTML responses patch the document, so use a non-HTML response (such as 204) when the client will update or reload the page itself.
+
+## HTML validation
+- Use aria attributes where it makes sense.
+- Use data attributes where it makes sense, but prefer standard attributes.
+
+## JavaScript validation
+- These rules apply to application-authored JavaScript, not vendored or minified files.
+- Do not load JavaScript from external hosts. Download and bundle JavaScript dependencies locally; dependencies must use the MIT license.
+- Do not use const or let in the global scope of a template <script>; use them inside functions or other scopes.
+- Avoid adding state to window or document. Global functions needed by template event handlers are fine.
+- Do not insert untrusted values with innerHTML; use textContent or create DOM nodes instead.
+- Keep functions to 100 lines or fewer, including callbacks and plugin init functions. Refactor functions longer than 100 lines; functions must never exceed 200 lines.
+- Order JavaScript function declarations alphabetically by name, with functions whose names start with `on` first.
 
 ## Rust validation
 

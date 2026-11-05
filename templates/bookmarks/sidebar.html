@@ -1,4 +1,4 @@
-<aside id="browse-sidebar" data-swap="morph" aria-label="Browse locations" on:load
+<aside id="file_browser_sidebar" aria-label="Browse locations" on:load
   on:refresh-bookmarks="ctx.fetch('/{{ username | urlencode }}/bookmarks?sidebar=true')">
   {% include "partials/sidebar_brand.html" %}
   <nav>

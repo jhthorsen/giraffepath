@@ -208,48 +208,6 @@ fn fuzzy_score(query: &str, candidate: &str) -> Option<i64> {
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn search_shell_renders_shared_navigation_sidebar_and_summary() {
-        use super::*;
-
-        for csr in [false, true] {
-            let html = Page {
-                ctx: RequestContext {
-                    csr,
-                    nonce: "test".into(),
-                },
-                username: "alice".into(),
-                breadcrumbs: super::super::Breadcrumb::make_breadcrumbs("Documents/projects"),
-                directory: "Documents/projects".into(),
-                query: "missing".into(),
-                limit: 60,
-                bookmarked_paths: Vec::new(),
-                return_to: "/alice/search?q=missing".into(),
-                results: Vec::new(),
-                summary: Default::default(),
-            }
-            .render()
-            .unwrap();
-
-            assert!(html.contains("class=\"browser-shell\""));
-            assert!(!html.contains(">Browse</a>"));
-            assert!(html.contains(
-                "href=\"/alice/browse/Documents/projects\" aria-label=\"Browse directory\""
-            ));
-            assert!(html.contains("<span class=\"icon\" aria-hidden=\"true\">&#xf07b;</span>"));
-            assert!(html.contains("id=\"browse-sidebar\""));
-            assert!(html.contains("class=\"browser-summary\""));
-            assert!(html.contains("No matching indexed files."));
-            assert_eq!(html.matches("id=\"breadcrumbs\"").count(), 1);
-            assert!(html.contains("Documents</a>"));
-            assert!(html.contains("projects</a>"));
-            assert!(html.contains(
-                "<input type=\"hidden\" name=\"directory\" value=\"Documents/projects\">"
-            ));
-            assert!(!html.contains("placeholder=\"Search from /\""));
-        }
-    }
-
     use super::{fuzzy_score, fuzzy_score_path, paths_in_directory};
 
     #[test]

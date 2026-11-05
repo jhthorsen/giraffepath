@@ -39,9 +39,9 @@
 {% endblock %}
 
 {% block browser_content %}
-<main class="browser-main" aria-labelledby="browser-page-title">
+<main aria-labelledby="browser_page_title">
   <header class="offscreen">
-    <h1 id="browser-page-title">Browse {{ username }}'s files in {{ rel_dir }}</h1>
+    <h1 id="browser_page_title">Browse {{ username }}'s files in {{ rel_dir }}</h1>
   </header>
 
   <section class="browser-files" aria-label="Files">
@@ -101,7 +101,7 @@
               <button type="button" {% if denied_directories.contains(file.rel_path.as_str()) %}disabled{% endif %}
                 aria-label="{% if bookmarked_paths.contains(&file.rel_path) %}Remove bookmark for{% else %}Add bookmark for{% endif %} {{ file.name }}"
                 on:load
-                on:click="evt.preventDefault(); ctx.fetch(el.form.action, {method: '{% if bookmarked_paths.contains(&file.rel_path) %}DELETE{% else %}POST{% endif %}'}).then(response => { if (response?.ok) ctx.dispatch(document.getElementById('browse-sidebar'), 'refresh-bookmarks') })"><span
+                on:click="evt.preventDefault(); ctx.fetch(el.form.action, {method: '{% if bookmarked_paths.contains(&file.rel_path) %}DELETE{% else %}POST{% endif %}'}).then(response => { if (response?.ok) ctx.dispatch(document.getElementById('file_browser_sidebar'), 'refresh-bookmarks') })"><span
                   class="icon" aria-hidden="true">{% if bookmarked_paths.contains(&file.rel_path) %}&#xf02e;{% else
                   %}&#xf097;{% endif %}</span></button>
             </form>
@@ -128,7 +128,7 @@
       </tbody>
     </table>
   </section>
-  <footer class="browser-summary">
+  <footer class="status-bar">
     {{ summary.files + summary.directories }} items — {% include "partials/file_summary.html" %}
   </footer>
 

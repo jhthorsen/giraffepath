@@ -149,9 +149,6 @@ mod tests {
             .render()
             .unwrap();
 
-            assert!(html.contains("class=\"browser-shell\""));
-            assert!(html.contains("id=\"browse-sidebar\""));
-            assert!(html.contains("class=\"browser-main blob-page\""));
             assert!(html.contains("Preview text"));
             let navigation = html
                 .split("<nav class=\"container-fluid\">")

@@ -27,14 +27,6 @@ impl ErrorTemplate {
     }
 }
 
-pub fn err(status: StatusCode, friendly: &str) -> ErrorTemplate {
-    ErrorTemplate {
-        friendly: friendly.to_string(),
-        redirect: None,
-        status,
-    }
-}
-
 impl From<askama::Error> for ErrorTemplate {
     fn from(err: askama::Error) -> Self {
         tracing::error!(friendly = err.to_string(), error = err.to_string());
@@ -81,6 +73,14 @@ pub fn env_or(key: &str, fallback: &str) -> String {
     std::env::var(key).unwrap_or_else(|_| fallback.to_string())
 }
 
+pub fn err(status: StatusCode, friendly: &str) -> ErrorTemplate {
+    ErrorTemplate {
+        friendly: friendly.to_string(),
+        redirect: None,
+        status,
+    }
+}
+
 pub fn extract_basic_auth(headers: &HeaderMap) -> Option<(String, String)> {
     let basic_auth = headers
         .get(header::AUTHORIZATION)
@@ -91,18 +91,6 @@ pub fn extract_basic_auth(headers: &HeaderMap) -> Option<(String, String)> {
     basic_auth
         .split_once(":")
         .map(|(u, p)| (u.to_string(), p.to_string()))
-}
-
-pub fn valid_path(path: &std::path::Path) -> Result<(), ErrorTemplate> {
-    if !path.as_os_str().is_empty()
-        && path
-            .components()
-            .all(|part| matches!(part, std::path::Component::Normal(_)))
-    {
-        Ok(())
-    } else {
-        Err(err(StatusCode::BAD_REQUEST, "Invalid path"))
-    }
 }
 
 pub async fn get_username_from_session(
@@ -122,6 +110,18 @@ pub async fn get_username_from_session(
         return Err(err(StatusCode::BAD_REQUEST, "Invalid user path"));
     }
     Ok(session_username)
+}
+
+pub fn valid_path(path: &std::path::Path) -> Result<(), ErrorTemplate> {
+    if !path.as_os_str().is_empty()
+        && path
+            .components()
+            .all(|part| matches!(part, std::path::Component::Normal(_)))
+    {
+        Ok(())
+    } else {
+        Err(err(StatusCode::BAD_REQUEST, "Invalid path"))
+    }
 }
 
 #[cfg(test)]

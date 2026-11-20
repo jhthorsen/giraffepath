@@ -1,15 +1,41 @@
 use crate::helpers::env_or;
-use argon2::{Argon2, Params, PasswordHash, PasswordVerifier};
-use std::io::{BufRead, BufReader};
-use std::path::PathBuf;
+use crate::models::credentials::CredentialStore;
+use std::{io, sync::Arc};
+use tokio::sync::RwLock;
 
 #[derive(Clone)]
 pub struct AppState {
-    pub data_dir: PathBuf,
+    pub credentials: CredentialStore,
     pub oauth_client: crate::oidc::BasicClient,
     pub ssh_connection_pool: crate::models::ssh::SshConnectionPool,
     pub userinfo_url: String,
     pub office: Office,
+    // Keep credential revocation and eviction exclusive with app authentication and SSH pool open.
+    pub ssh_connection_lifecycle: Arc<RwLock<()>>,
+}
+
+impl AppState {
+    /// Saves a WebDAV credential's ACL and drops its cached connection so the change applies.
+    pub async fn save_app_acl(
+        &self,
+        username: String,
+        connection_id: String,
+        text: String,
+    ) -> io::Result<()> {
+        let app = self.clone();
+        tokio::spawn(async move {
+            let _lifecycle = app.ssh_connection_lifecycle.write().await;
+            app.credentials
+                .write_acl(&username, &connection_id, &text)
+                .await?;
+            app.ssh_connection_pool
+                .close(&username, &format!("app_{connection_id}"))
+                .await;
+            Ok(())
+        })
+        .await
+        .map_err(io::Error::other)?
+    }
 }
 
 #[derive(Clone)]
@@ -47,44 +73,5 @@ impl Office {
                 .build()
                 .expect("A valid http client from defaults"),
         }
-    }
-}
-
-impl AppState {
-    pub fn authenticate(&self, username: &str, password: &str) -> Option<String> {
-        if username.is_empty() {
-            return None;
-        }
-
-        let path = self.data_dir.join(format!("users/{username}/app_secrets"));
-        let Ok(file) = std::fs::File::open(&path) else {
-            return None;
-        };
-
-        for line in BufReader::new(file).lines() {
-            let Ok(line) = line else { continue };
-            let Some((id, hash)) = line.split_once(':') else {
-                continue;
-            };
-
-            let hash = hash.trim().to_string();
-            if hash.is_empty() || hash.starts_with('#') {
-                continue;
-            }
-
-            if let Ok(parsed) = PasswordHash::new(&hash) {
-                // Copilot says:
-                // Low cost params are sufficient for high-entropy random tokens (256-bit).
-                // t_cost=1, m_cost=4096 KiB keeps verification ~5ms vs ~100ms at defaults.
-                let params = Params::new(4096, 1, 1, None).expect("valid argon2 params");
-                let argon2 =
-                    Argon2::new(argon2::Algorithm::Argon2id, argon2::Version::V0x13, params);
-                if argon2.verify_password(password.as_bytes(), &parsed).is_ok() {
-                    return Some(id.to_string());
-                }
-            }
-        }
-
-        None
     }
 }

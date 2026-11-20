@@ -53,10 +53,13 @@ async fn create_request(
     form: CreateForm,
 ) -> HttpResult {
     let username = get_username_from_session(&session, &username, &url).await?;
-    let csrf = session.get::<String>("upload_csrf").await.ok().flatten();
-    if csrf.as_deref() != Some(form.csrf.as_str()) || form.csrf.is_empty() {
-        return Err(err(StatusCode::FORBIDDEN, "Invalid creation session"));
-    }
+    verify_csrf(
+        &session,
+        "upload_csrf",
+        &form.csrf,
+        "Invalid creation session",
+    )
+    .await?;
 
     let directory_path = PathBuf::from(&directory);
     if !directory.is_empty() {

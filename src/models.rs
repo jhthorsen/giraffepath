@@ -1,4 +1,5 @@
 pub mod acl;
+pub mod credentials;
 pub mod error;
 pub mod file_entry;
 pub mod sftp;

@@ -151,6 +151,19 @@ pub fn valid_path(path: &std::path::Path) -> Result<(), ErrorTemplate> {
     }
 }
 
+pub(crate) async fn verify_csrf(
+    session: &Session,
+    key: &str,
+    submitted_token: &str,
+    error_message: &str,
+) -> Result<(), ErrorTemplate> {
+    let expected = session.get::<String>(key).await.ok().flatten();
+    if submitted_token.is_empty() || expected.as_deref() != Some(submitted_token) {
+        return Err(err(StatusCode::FORBIDDEN, error_message));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -240,5 +253,31 @@ mod tests {
         assert!(valid_path(std::path::Path::new("")).is_err());
         assert!(valid_path(std::path::Path::new("/etc/passwd")).is_err());
         assert!(valid_path(std::path::Path::new("../secret")).is_err());
+    }
+
+    #[tokio::test]
+    async fn verify_csrf_requires_a_nonempty_token_for_the_requested_session_key() {
+        let session = session();
+        session.insert("account_csrf", "expected").await.unwrap();
+        session.insert("empty_csrf", "").await.unwrap();
+        session.insert("invalid_csrf", 123).await.unwrap();
+
+        for (key, token) in [
+            ("account_csrf", "wrong"),
+            ("empty_csrf", ""),
+            ("upload_csrf", "expected"),
+            ("invalid_csrf", "123"),
+        ] {
+            let error = verify_csrf(&session, key, token, "Invalid form token")
+                .await
+                .unwrap_err();
+            assert_eq!(error.status_code(), StatusCode::FORBIDDEN);
+        }
+
+        assert!(
+            verify_csrf(&session, "account_csrf", "expected", "Invalid form token")
+                .await
+                .is_ok()
+        );
     }
 }

@@ -4,7 +4,7 @@
 }
 
 :root {
-  --form-element-spacing-vertical-small: 0.2rem;
+  --form-element-spacing-vertical-small: 0.3rem;
   --form-element-spacing-horizontal-small: 0.4rem;
   --pico-font-size: 16px;
 }
@@ -48,7 +48,8 @@ dialog {
   footer.actions {
     text-align: right;
 
-    a, button {
+    a,
+    button {
       width: fit-content;
     }
   }
@@ -58,13 +59,19 @@ th,
 td {
   background: transparent;
 
+  button,
+  input:not([type=checkbox], [type=radio]),
+  select,
+  textarea {
+    --pico-border-width: 1px;
+    --pico-form-element-spacing-vertical: var(--form-element-spacing-vertical-small);
+    --pico-form-element-spacing-horizontal: var(--form-element-spacing-horizontal-small);
+  }
+
   >button,
   >input:not([type=checkbox], [type=radio]),
   >select,
   >textarea {
-    --pico-border-width: 1px;
-    --pico-form-element-spacing-vertical: var(--form-element-spacing-vertical-small);
-    --pico-form-element-spacing-horizontal: var(--form-element-spacing-horizontal-small);
     margin: -0.1rem calc(var(--form-element-spacing-horizontal-small) * -1);
   }
 
@@ -80,9 +87,27 @@ td {
   details,
   fieldset[role="group"],
   fieldset,
+  label,
+  input:not([type="checkbox"], [type="radio"]),
+  select,
+  textarea,
   [type="button"],
   [type="submit"] {
     margin-bottom: 0;
+  }
+
+  input:not([type="checkbox"], [type="radio"], [type="button"], [type="submit"], [type="hidden"]),
+  select,
+  textarea {
+    width: 100%;
+    margin-inline: 0;
+    margin-block: calc(var(--pico-form-element-spacing-vertical) * -1) !important;
+  }
+
+  [type="button"],
+  [type="submit"] {
+    width: fit-content;
+    margin-block: calc(var(--pico-form-element-spacing-vertical) * -1) !important;
   }
 }
 
@@ -120,12 +145,6 @@ details.dropdown.simple {
       display: none;
     }
   }
-}
-
-button.link {
-  background: transparent;
-  padding: 0 !important;
-  border: 0;
 }
 
 button.icon-chevron::after {
@@ -231,6 +250,12 @@ ul[popover] {
   &::before {
     font-family: var(--pico-font-family);
   }
+}
+
+button:has(.icon) {
+  background: transparent;
+  border: 0;
+  padding: 0 !important;
 }
 
 .directory {

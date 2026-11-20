@@ -634,8 +634,8 @@ mod tests {
         )
         .unwrap();
         let app = AppState {
+            credentials: crate::models::credentials::CredentialStore::new("unused-test-data"),
             office,
-            data_dir: Default::default(),
             ssh_connection_pool: crate::models::ssh::SshConnectionPool::new("unused-test-users"),
             oauth_client: oauth2::basic::BasicClient::new(oauth2::ClientId::new("test".into()))
                 .set_auth_uri(
@@ -645,6 +645,7 @@ mod tests {
                     oauth2::TokenUrl::new("https://auth.example.com/token".into()).unwrap(),
                 ),
             userinfo_url: "https://auth.example.com/userinfo".into(),
+            ssh_connection_lifecycle: Default::default(),
         };
         (app, token)
     }

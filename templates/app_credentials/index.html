@@ -1,0 +1,105 @@
+<section id="app_credentials" aria-labelledby="credentials_title">
+  <h2 id="credentials_title">WebDAV credentials</h2>
+  <p class="placeholder">Each connection ID is a WebDAV username and uses the ACL profile
+    <code>app_USERNAME.acl</code>, which can only narrow what the
+    <a href="/{{ username | urlencode }}/account/acl/base">base ACL</a> allows (view only).
+  </p>
+  {% if !message.is_empty() %}<p role="status">{{ message }}</p>{% endif %}
+  {% if !password.is_empty() %}
+  <dialog id="created_credential_dialog" aria-labelledby="created_title" on:load="el.showModal()"
+    on:close="el.remove()">
+    <article>
+      <header>
+        <h3 id="created_title" tabindex="-1" autofocus>Your new app password</h3>
+      </header>
+      <p>Save this app password now. You won’t be able to view it again.</p>
+      <label>WebDAV URL <input readonly value="/{{ username | urlencode }}/webdav/"
+          on:load="el.value = location.origin + el.defaultValue"></label>
+      <label>WebDAV username <input readonly value="{{ connection_id }}" autocomplete="off"></label>
+      <label>App password <input readonly value="{{ password }}" autocomplete="off" spellcheck="false"></label>
+      <footer class="actions">
+        <form method="dialog">
+          <button type="submit">Close</button>
+        </form>
+      </footer>
+    </article>
+  </dialog>
+  {% endif %}
+  <table class="credentials-table" aria-labelledby="saved_credentials_title">
+    <thead>
+      <tr>
+        <th scope="col">Username</th>
+        <th scope="col" class="credential-action align-center"><abbr data-tooltip="Access Control List">ACL</abbr></th>
+        <th scope="col" class="credential-action align-center"><abbr data-tooltip="Delete">D</abbr></th>
+        <th scope="col" class="credential-action align-center"><abbr data-tooltip="Regenerate">R</abbr></th>
+        <th scope="col" class="credential-created">Created</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for credential in credentials %}
+      <tr>
+        <th scope="row">{{ credential.connection_id }}</th>
+        <td class="credential-action">
+          <a href="/{{ username | urlencode }}/account/acl/{{ credential.connection_id | urlencode }}"
+            aria-label="Edit ACL for {{ credential.connection_id }}" title="Edit ACL"><span class="icon"
+              aria-hidden="true">&#xf044;</span></a>
+        </td>
+        <td class="credential-action">
+          <form action="/{{ username | urlencode }}/account/credentials/{{ credential.connection_id }}/delete"
+            method="post" data-history="none" on:load
+            data-confirm="Are you sure you want to delete {{ credential.connection_id }}? Clients using this credential will lose access and its SSH connection will close. Files and the ACL profile will not be deleted.">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <input type="hidden" name="connection_id" value="{{ credential.connection_id }}">
+            <button type="submit" class="credential-delete" aria-label="Delete {{ credential.connection_id }}"
+              title="Delete credential"><span class="icon" aria-hidden="true">&#xf014;</span></button>
+          </form>
+        </td>
+        <td class="credential-action">
+          <form action="/{{ username | urlencode }}/account/credentials/{{ credential.connection_id }}/regenerate"
+            method="post" data-history="none" on:load
+            data-confirm="Are you sure you want to regenerate the password for {{ credential.connection_id }}? The current password will stop working immediately. Update your clients with the new password. The connection ID and ACL profile stay unchanged.">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <input type="hidden" name="connection_id" value="{{ credential.connection_id }}">
+            <button type="submit" aria-label="Regenerate password for {{ credential.connection_id }}"
+              title="Regenerate password"><span class="icon" aria-hidden="true">&#xf021;</span></button>
+          </form>
+        </td>
+        <td class="credential-created">{{ credential.created_at }}</td>
+      </tr>
+      {% endfor %}
+      {% if credentials.is_empty() %}
+      <tr>
+        <td colspan="5" class="placeholder credentials-empty">No credentials yet. Create one to connect Finder or
+          another WebDAV client.</td>
+      </tr>
+      {% endif %}
+    </tbody>
+    <tfoot>
+      <tr>
+        <td class="credential-name">
+          <label>
+            <span class="offscreen">Connection ID</span>
+            <input form="create_credential_form" type="text" name="connection_id" required
+              pattern="[a-z0-9][a-z0-9_\-]{0,63}" maxlength="64" autocomplete="off" autocapitalize="none"
+              spellcheck="false" placeholder="e.g. macbook_finder"
+              title="1–64 lowercase letters, digits, underscores or hyphens; start with a letter or digit." on:load
+              on:input="
+              const value = el.value.replace(/[A-Z]/g, char => char.toLowerCase()).replaceAll(' ', '_')
+              if (value !== el.value) {
+                const { selectionStart, selectionEnd, selectionDirection } = el
+                el.value = value
+                el.setSelectionRange(selectionStart, selectionEnd, selectionDirection)
+              }">
+          </label>
+        </td>
+        <td colspan="4">
+          <form id="create_credential_form" action="/{{ username | urlencode }}/account/credentials" method="post"
+            data-history="none">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <button type="submit">Create credential</button>
+          </form>
+        </td>
+      </tr>
+    </tfoot>
+  </table>
+</section>

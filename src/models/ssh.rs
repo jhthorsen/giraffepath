@@ -119,11 +119,23 @@ pub enum UploadOutcome {
 
 #[derive(Clone)]
 pub struct SshConnectionPool {
-    connections: Arc<Mutex<HashMap<(String, String), SshCommander>>>,
+    connections: Arc<Mutex<HashMap<(String, String), PooledConnection>>>,
     users_dir: std::path::PathBuf,
 }
 
+struct PooledConnection {
+    commander: SshCommander,
+    close: oneshot::Sender<()>,
+}
+
 impl SshConnectionPool {
+    pub async fn close(&self, username: &str, connection_id: &str) {
+        let mut pool = self.connections.lock().await;
+        if let Some(ssh) = pool.remove(&(username.to_owned(), connection_id.to_owned())) {
+            let _ = ssh.close.send(());
+        }
+    }
+
     pub fn new<P: AsRef<std::path::Path>>(users_dir: P) -> Self {
         Self {
             users_dir: users_dir.as_ref().to_owned(),
@@ -135,14 +147,15 @@ impl SshConnectionPool {
         let mut pool = self.connections.lock().await;
         let key = (username.to_string(), connection_id.to_string());
         if let Some(ssh) = pool.get(&key)
-            && !ssh.tx.is_closed()
+            && !ssh.commander.tx.is_closed()
         {
-            return Ok(ssh.clone());
+            return Ok(ssh.commander.clone());
         }
 
         let (tx, rx) = mpsc::channel(16); // TODO Is 16 enough for the channel buffer?
+        let (close, closed) = oneshot::channel();
         let ssh = self.connect(username).await?;
-        tokio::spawn(spawn(rx, ssh));
+        tokio::spawn(spawn(rx, closed, ssh));
 
         #[rustfmt::skip]
         let acl = {
@@ -160,7 +173,13 @@ impl SshConnectionPool {
             tx,
         };
 
-        pool.insert(key, commander.clone());
+        pool.insert(
+            key,
+            PooledConnection {
+                commander: commander.clone(),
+                close,
+            },
+        );
         Ok(commander)
     }
 
@@ -623,11 +642,26 @@ fn clean_path(rel_path: &Path) -> PathBuf {
     })
 }
 
-async fn spawn(mut rx: mpsc::Receiver<SshCommand>, ssh: ssh2::Session) -> Result<()> {
+async fn next_command(
+    rx: &mut mpsc::Receiver<SshCommand>,
+    closed: &mut oneshot::Receiver<()>,
+) -> Option<SshCommand> {
+    tokio::select! {
+        biased;
+        _ = closed => None,
+        command = rx.recv() => command,
+    }
+}
+
+async fn spawn(
+    mut rx: mpsc::Receiver<SshCommand>,
+    mut closed: oneshot::Receiver<()>,
+    ssh: ssh2::Session,
+) -> Result<()> {
     let sftp = ssh.sftp()?;
     let home = sftp.realpath(std::path::Path::new("."))?;
 
-    while let Some(command) = rx.recv().await {
+    while let Some(command) = next_command(&mut rx, &mut closed).await {
         #[rustfmt::skip]
         match command {
             SshCommand::CopyTo { rel_path, to, respond_to } => respond_to.send(sftp::copy_to(&sftp, &ssh, &home, &rel_path, &to)).ok(),
@@ -651,4 +685,85 @@ async fn spawn(mut rx: mpsc::Receiver<SshCommand>, ssh: ssh2::Session) -> Result
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn closing_a_connection_leaves_other_pool_entries_usable() {
+        let pool = SshConnectionPool::new("unused-test-users");
+        let (target, mut target_rx, mut target_closed) =
+            insert_connection(&pool, "alice", "app_finder").await;
+        let others = [
+            ("alice", "web"),
+            ("alice", "app_phone"),
+            ("bob", "app_finder"),
+        ];
+        let mut workers = Vec::new();
+        for (username, connection_id) in others {
+            workers.push(insert_connection(&pool, username, connection_id).await);
+        }
+
+        let (respond_to, response) = oneshot::channel();
+        target
+            .tx
+            .send(SshCommand::ReadBookmarks { respond_to })
+            .await
+            .unwrap();
+        pool.close("alice", "app_finder").await;
+        pool.close("alice", "app_finder").await;
+
+        // Existing commander clones do not keep a closed worker running or drain queued work.
+        assert!(
+            next_command(&mut target_rx, &mut target_closed)
+                .await
+                .is_none()
+        );
+        drop(target_rx);
+        assert!(response.await.is_err());
+        assert!(target.tx.is_closed());
+        assert!(
+            !pool
+                .connections
+                .lock()
+                .await
+                .contains_key(&("alice".into(), "app_finder".into()))
+        );
+
+        for ((username, connection_id), (commander, _rx, mut closed)) in
+            others.into_iter().zip(workers)
+        {
+            let pooled = pool.open(username, connection_id).await.unwrap();
+            assert!(pooled.tx.same_channel(&commander.tx));
+            assert_eq!(closed.try_recv(), Err(oneshot::error::TryRecvError::Empty));
+        }
+    }
+
+    async fn insert_connection(
+        pool: &SshConnectionPool,
+        username: &str,
+        connection_id: &str,
+    ) -> (
+        SshCommander,
+        mpsc::Receiver<SshCommand>,
+        oneshot::Receiver<()>,
+    ) {
+        let (tx, rx) = mpsc::channel(1);
+        let (close, closed) = oneshot::channel();
+        let commander = SshCommander {
+            acl: Arc::new(RwLock::new(Acl::default())),
+            connection_id: connection_id.to_owned(),
+            tx,
+        };
+        pool.connections.lock().await.insert(
+            (username.to_owned(), connection_id.to_owned()),
+            PooledConnection {
+                commander: commander.clone(),
+                close,
+            },
+        );
+        (commander, rx, closed)
+    }
 }

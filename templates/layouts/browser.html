@@ -11,10 +11,23 @@
   <aside id="file_browser_sidebar" data-swap="keep" data-src="/{{ username | urlencode }}/bookmarks?sidebar=true"
     aria-label="Browse locations" on:load="ctx.fetch(el.dataset.src)" on:refresh-bookmarks="ctx.fetch(el.dataset.src)">
     {% include "partials/sidebar_brand.html" %}
-    <p class="placeholder">Loading locations…</p>
+    <nav>
+      <p class="placeholder">Loading locations…</p>
+      <ul>
+        <li><a href="/{{ username | urlencode }}/trash"><span class="icon" aria-hidden="true">&#xf1f8;</span>Trash</a>
+        </li>
+        <li><a href="/{{ username | urlencode }}/account"><span class="icon"
+              aria-hidden="true">&#xf007;</span>Account</a>
+        </li>
+      </ul>
+    </nav>
   </aside>
   {% block browser_content %}{% endblock %}
 </div>
+
+<script type="text/plain" data-batsignal-plugin="confirm-form">
+  {% include "layouts/batsignal-plugin-confirm-form.js" %}
+</script>
 
 <style nonce="{{ ctx.nonce }}">
   .browser-shell {
@@ -50,11 +63,18 @@
   #file_browser_sidebar {
     grid-column: 1;
     grid-row: 1 / -1;
+    display: flex;
+    flex-direction: column;
     min-height: 0;
     overflow: auto;
     overscroll-behavior: contain;
     padding: var(--pico-spacing);
+    padding-bottom: max(1rem, var(--pico-spacing));
     background: color-mix(in srgb, var(--pico-primary) 8%, var(--pico-background-color));
+
+    >* {
+      flex: none;
+    }
 
     .sidebar-brand {
       display: flex;
@@ -77,17 +97,26 @@
     }
 
     nav {
-      display: block;
-    }
-
-    hr {
-      margin: 0.4rem 0;
+      display: flex;
+      flex: 1;
+      flex-direction: column;
     }
 
     ul {
       display: block;
       margin: 0;
       padding: 0;
+
+      &:not(:first-child) {
+        margin-top: 0.4rem;
+        padding-top: 0.4rem;
+        border-top: 1px solid var(--pico-muted-border-color);
+      }
+
+      &:last-child {
+        margin-top: auto;
+        margin-bottom: var(--pico-block-spacing-vertical);
+      }
     }
 
     li {
@@ -104,6 +133,10 @@
       text-overflow: ellipsis;
       white-space: nowrap;
       text-decoration: none;
+
+      .icon {
+        margin-inline-end: 0.35rem;
+      }
     }
 
     a:hover {
@@ -199,22 +232,17 @@
       background-color: color-mix(in srgb, var(--pico-primary) 8%, transparent);
     }
 
-    th,
+    th {
+      padding: calc(var(--pico-spacing) / 2);
+    }
+
     td {
-      padding: calc(var(--pico-spacing) / 2) 0.15rem;
+      padding: 0.25em calc(var(--pico-spacing) / 2);
     }
 
     a,
     a:hover {
       --pico-text-decoration: none !important;
-    }
-
-    a,
-    button {
-      margin: 0;
-      padding: 0;
-      border: 0;
-      background: transparent;
     }
 
     .name {
@@ -237,10 +265,10 @@
         }
       }
 
-      input {
-        width: 100%;
-        margin-inline: 0;
-        margin-block: calc(var(--pico-form-element-spacing-vertical) * -1) !important;
+      small.directory {
+        display: block;
+        color: var(--pico-muted-color);
+        font-size: 0.8em;
       }
 
       .denied-directory {

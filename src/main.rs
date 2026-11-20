@@ -59,10 +59,11 @@ async fn main() {
 
     let state = AppState {
         ssh_connection_pool: models::ssh::SshConnectionPool::new(data_dir.join("users")),
+        credentials: models::credentials::CredentialStore::new(data_dir),
         oauth_client,
         userinfo_url,
-        data_dir,
         office: app_state::Office::from_env(),
+        ssh_connection_lifecycle: Default::default(),
     };
 
     let routes = handlers::routes(state)

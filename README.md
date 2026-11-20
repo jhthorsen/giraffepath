@@ -37,7 +37,7 @@ A web-based file browser and WebDAV server over SSH/SFTP, with OIDC authenticati
 - [x] MOVE
 - [x] COPY
 - [x] Per-credential ACL rules (read/write/block per path)
-- [ ] WebDAV credential management UI (create, regenerate, delete)
+- [x] Account page with WebDAV credential management (create, regenerate and delete)
 
 ### File Browser UI
 
@@ -67,6 +67,20 @@ A web-based file browser and WebDAV server over SSH/SFTP, with OIDC authenticati
 - [x] ACL enforcement in file browser
 
 Set `GIRAFFEPATH_MAX_UPLOAD_BYTES` to configure the maximum size of browser and WebDAV uploads, in bytes. It defaults to `1000000000` (1 GB); the value is read once when the first upload is handled.
+
+## WebDAV credentials
+
+Open **Account** in the sidebar to create, regenerate or delete WebDAV credentials. Choose a unique connection ID such as `finder` or `phone` (1–64 lowercase letters, digits, underscores or hyphens, starting with a letter or digit). The generated app password is shown only once. Regenerating preserves the connection ID and ACL profile, and immediately invalidates the previous password. If the ID no longer exists, regenerating creates it.
+
+Configure your client with:
+
+- URL: `https://your-site/{username}/webdav/`
+- Basic Auth username: the connection ID, **not** the account username
+- Basic Auth password: the generated app password
+
+The remote ACL profile is `~/.config/giraffepath/app_{connection_id}.acl`; browser access continues using `web.acl`. A missing ACL is initialized using the existing default rules on first connection. Deleting a credential revokes its password and closes its SSH connection after any operation already in progress. Queued operations do not run, and the ACL file is not removed. Reusing a deleted ID reuses that ACL profile. To replace a password without downtime, create another credential, configure its ACL and update your client before deleting the old credential.
+
+Credential metadata and Argon2id hashes are stored in `GIRAFFEPATH_DATA_DIR/users/{username}/app_credentials`, one `created_at:connection_id:password_hash` record per line (dates use `YYYY-MM-DD`), with mode `0600` and atomic replacement. Each user's credentials are loaded into memory on first access, not at startup. Manage credentials through the Account page; do not edit these files by hand or run multiple application processes against the same credential store.
 
 ## Fuzzy file search
 

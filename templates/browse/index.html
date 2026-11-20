@@ -3,7 +3,7 @@
 {% block title %}Browse /{{ rel_dir }} ({{ username }}){% endblock %}
 {% import "partials/file_icon.html" as macros %}
 {% macro browser_action_button(name, shortcut) %}
-<button type="button" disabled class="link browser-action-{{ name }}" aria-label="{{ name | capitalize }} 0 files"
+<button type="button" disabled class="browser-action-{{ name }}" aria-label="{{ name | capitalize }} 0 files"
   data-tooltip-clicked="Marked" data-placement="bottom" on:load on:focus="tooltipClicked(el, false)"
   on:mouseover="tooltipClicked(el, false)" on:click="tooltipClicked(el);browserSelection.mark('{{ name }}')" {% if
   shortcut !="" %}data-kbd="{{ shortcut }}:browserAction{{ name | capitalize }}" {% endif %}><span class="icon"
@@ -13,7 +13,7 @@
 
 {% block nav_items %}
 <li>
-  <button type="button" class="link" aria-label="Create or upload" title="Create or upload" on:load
+  <button type="button" aria-label="Create or upload" title="Create or upload" on:load
     on:click="$('#create_dialog').showModal();$('#create_name').focus()"><span class="icon"
       aria-hidden="true">&#xf055;</span></button>
 </li>
@@ -25,7 +25,7 @@
     data-copy-action="/{{ username | urlencode }}/actions/copy/{{ rel_dir | urlencode }}"
     data-move-action="/{{ username | urlencode }}/actions/move_to/{{ rel_dir | urlencode }}" on:load
     on:submit="browserSelection.clear()">
-    <button type="submit" disabled class="link browser-action-paste" aria-label="Paste 0 files here" on:load
+    <button type="submit" disabled class="browser-action-paste" aria-label="Paste 0 files here" on:load
       data-placement="bottom" data-kbd="p:browserActionPaste"><span class="icon"
         aria-hidden="true">&#xf0ea;</span></button>
   </form>
@@ -34,7 +34,7 @@
   <form id="browser_trash_form" action="/{{ username | urlencode }}/actions/trash/{{ rel_dir | urlencode }}"
     method="post" on:load data-confirm="Are you sure you want to move {count} files to the trash?"
     data-confirm-count="tbody input[type=checkbox][name='id[]']:checked">
-    <button form="browser_trash_form" type="submit" disabled class="link browser-action-trash" on:load
+    <button form="browser_trash_form" type="submit" disabled class="browser-action-trash" on:load
       aria-label="Trash 0 files" data-placement="bottom" data-kbd="meta+backspace,delete:browserActionTrash"><span
         class="icon" aria-hidden="true">&#xf014;</span></button>
   </form>
@@ -147,7 +147,7 @@
   <div id="browser_files_action" popover="auto" role="toolbar" aria-label="Actions" on:load>
     {{ browser_action_button("copy", "") }}
     {{ browser_action_button("move", "") }}
-    <button form="browser_trash_form" type="submit" disabled class="link browser-action-trash"
+    <button form="browser_trash_form" type="submit" disabled class="browser-action-trash"
       aria-label="Trash 0 files" data-placement="bottom"><span class="icon" aria-hidden="true">&#xf014;</span></button>
     <span class="count">0 files</span>
   </div>
@@ -205,10 +205,6 @@
   {% include "browse/upload.js" %}
 </script>
 {% include "partials/kbd_go_back.html" %}
-
-<script type="text/plain" data-batsignal-plugin="confirm-form">
-  {% include "browse/batsignal-plugin-confirm-form.js" %}
-</script>
 
 <style nonce="{{ ctx.nonce }}">
   #upload_area {

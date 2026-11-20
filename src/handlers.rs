@@ -1,6 +1,8 @@
 use axum::routing::{any, get, head, post};
 
+mod account;
 mod action;
+mod app_credentials;
 mod auth;
 mod blob;
 mod bookmarks;
@@ -25,6 +27,10 @@ pub fn routes(state: super::AppState) -> axum::Router {
     .route("/office/file", get(office::file))
     .route("/{username}", get(browse::browse_from_root))
     .route("/{username}/", get(browse::browse_from_root))
+    .route("/{username}/account", get(account::index))
+    .route("/{username}/account/credentials", get(app_credentials::index).post(app_credentials::create))
+    .route("/{username}/account/credentials/{connection_id}/delete", post(app_credentials::delete))
+    .route("/{username}/account/credentials/{connection_id}/regenerate", post(app_credentials::regenerate))
     .route("/{username}/actions/{action}", post(action::action_from_root))
     .route("/{username}/actions/{action}/", post(action::action_from_root))
     .route("/{username}/actions/{action}/{*file}", post(action::action))
@@ -44,9 +50,9 @@ pub fn routes(state: super::AppState) -> axum::Router {
     .route("/{username}/blob/{*file}", get(blob::get))
     .route("/{username}/office/{*file}", get(office::editor))
     .route("/{username}/raw/{*file}", get(raw::get))
-    .route("/webdav", any(webdav::serve_from_root))
-    .route("/webdav/", any(webdav::serve_from_root))
-    .route("/webdav/{*file}", any(webdav::serve))
+    .route("/{username}/webdav", any(webdav::serve_from_root))
+    .route("/{username}/webdav/", any(webdav::serve_from_root))
+    .route("/{username}/webdav/{*file}", any(webdav::serve))
     .with_state(state)
 }
 

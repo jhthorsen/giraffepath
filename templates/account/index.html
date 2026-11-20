@@ -1,0 +1,55 @@
+{% extends "layouts/browser.html" %}
+{% block title %}Account{% endblock %}
+{% block browser_content %}
+<main id="account_page" aria-labelledby="account_title">
+  <header>
+    <h1 id="account_title">Account</h1>
+    <p class="placeholder">Signed in as <strong>{{ username }}</strong></p>
+  </header>
+  <section id="app_credentials" aria-label="WebDAV credentials"
+    data-src="/{{ username | urlencode }}/account/credentials" on:load="ctx.fetch(el.dataset.src)">
+    <p class="placeholder" role="status">Loading WebDAV credentials…</p>
+  </section>
+</main>
+<style nonce="{{ ctx.nonce }}">
+  #account_page {
+    padding: var(--pico-block-spacing-vertical) var(--pico-block-spacing-horizontal);
+    max-width: 50em;
+    overflow: auto;
+    overflow-wrap: anywhere;
+
+    header {
+      margin-bottom: var(--pico-block-spacing-vertical);
+    }
+
+    .credentials-table {
+
+      .credential-action,
+      .credential-created {
+        width: 1%;
+        white-space: nowrap;
+        padding-inline: 0.35rem;
+      }
+
+      .credential-action {
+        text-align: center;
+
+        button {
+          width: 2rem;
+          min-height: 1.5rem;
+          color: var(--pico-primary);
+
+          &.credential-delete {
+            color: var(--pico-del-color);
+          }
+        }
+      }
+
+      .credentials-empty {
+        text-align: center;
+        padding: var(--pico-spacing);
+      }
+    }
+  }
+</style>
+{% endblock %}

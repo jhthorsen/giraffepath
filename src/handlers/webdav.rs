@@ -13,6 +13,7 @@ type DavResult = Result<Response, Response>;
 #[template(path = "webdav/propfind.xml")]
 pub struct PropFind {
     files: Vec<crate::models::FileEntry>,
+    base_path: String,
 }
 
 macro_rules! err {
@@ -26,7 +27,28 @@ macro_rules! err {
 
 pub async fn serve(
     State(app): State<AppState>,
-    Path(rel_path): Path<String>,
+    Path((username, rel_path)): Path<(String, String)>,
+    method: Method,
+    headers: HeaderMap,
+    body: Body,
+) -> DavResult {
+    authorize_and_serve(app, username, rel_path, method, headers, body).await
+}
+
+pub async fn serve_from_root(
+    State(app): State<AppState>,
+    Path(username): Path<String>,
+    method: Method,
+    headers: HeaderMap,
+    body: Body,
+) -> DavResult {
+    authorize_and_serve(app, username, String::new(), method, headers, body).await
+}
+
+async fn authorize_and_serve(
+    app: AppState,
+    username: String,
+    rel_path: String,
     method: Method,
     headers: HeaderMap,
     body: Body,
@@ -46,8 +68,20 @@ pub async fn serve(
         return Ok((StatusCode::OK, [allow, dav], "").into_response());
     }
 
-    let (username, password) = extract_basic_auth(&headers).unwrap_or_default();
-    let Some(connection_id) = app.authenticate(&username, &password) else {
+    let base_path = format!("/{}/webdav", urlencoding::encode(&username));
+    let (basic_username, password) = extract_basic_auth(&headers).unwrap_or_default();
+    let lifecycle = app.ssh_connection_lifecycle.read().await;
+    let connection_id = app
+        .credentials
+        .authenticate(&username, &basic_username, password)
+        .await
+        .unwrap_or_else(|error| {
+            if error.kind() != io::ErrorKind::InvalidInput {
+                tracing::error!(%error, "Could not check WebDAV credentials");
+            }
+            None
+        });
+    let Some(connection_id) = connection_id else {
         return Err((
             StatusCode::UNAUTHORIZED,
             [(header::WWW_AUTHENTICATE, "Basic realm=\"giraffepath\"")],
@@ -61,43 +95,40 @@ pub async fn serve(
         .open(&username, &connection_id)
         .await
         .map_err(err!("Can't open connection"))?;
+    drop(lifecycle);
 
     match method.as_str() {
-        "PROPFIND" => respond_to_propfind(&ssh, &headers, &rel_path).await,
+        "PROPFIND" => respond_to_propfind(&ssh, &headers, &rel_path, &base_path).await,
         "GET" => respond_to_get(&ssh, &rel_path).await,
         "HEAD" => respond_to_head(&ssh, &rel_path).await,
-        "COPY" => respond_to_copy(&ssh, &headers, &rel_path).await,
+        "COPY" => respond_to_copy(&ssh, &headers, &rel_path, &base_path).await,
         "DELETE" => respond_to_delete(&ssh, &rel_path).await,
         "MKCOL" => respond_to_mkcol(&ssh, &rel_path).await,
-        "MOVE" => respond_to_move(&ssh, &headers, &rel_path).await,
+        "MOVE" => respond_to_move(&ssh, &headers, &rel_path, &base_path).await,
         "PUT" => respond_to_put(&ssh, &rel_path, body).await,
         #[rustfmt::skip]
         method => Ok((StatusCode::METHOD_NOT_ALLOWED, format!("Method {} not allowed", method)).into_response()),
     }
 }
 
-pub async fn serve_from_root(
-    state: State<AppState>,
-    method: Method,
-    headers: HeaderMap,
-    body: Body,
-) -> DavResult {
-    serve(state, Path(String::new()), method, headers, body).await
-}
-
-fn destination(headers: &HeaderMap) -> Option<String> {
-    // Destination: http://host/webdav/some/path
+fn destination(headers: &HeaderMap, base_path: &str) -> Option<String> {
     let dest = headers.get("Destination")?.to_str().ok()?;
-    let rel = dest
-        .find("/webdav/")
-        .map(|pos| &dest[pos + "/webdav/".len()..])?;
+    let uri = dest.parse::<axum::http::Uri>().ok()?;
+    let prefix = format!("{base_path}/");
+    let rel = uri.path().strip_prefix(&prefix)?;
     let dest = urlencoding::decode(rel).ok()?.into_owned();
     valid_path(FsPath::new(&dest)).ok()?;
     Some(dest)
 }
 
-async fn respond_to_copy(ssh: &SshCommander, headers: &HeaderMap, rel_path: &str) -> DavResult {
-    let dest = destination(headers).ok_or_else(|| StatusCode::BAD_REQUEST.into_response())?;
+async fn respond_to_copy(
+    ssh: &SshCommander,
+    headers: &HeaderMap,
+    rel_path: &str,
+    base_path: &str,
+) -> DavResult {
+    let dest =
+        destination(headers, base_path).ok_or_else(|| StatusCode::BAD_REQUEST.into_response())?;
     #[rustfmt::skip]
     let src = ssh.stat(&PathBuf::from(rel_path)).await
         .map_err(|_| StatusCode::NOT_FOUND.into_response())?;
@@ -201,8 +232,13 @@ async fn respond_to_mkcol(ssh: &SshCommander, rel_path: &str) -> DavResult {
     Ok((StatusCode::CREATED, "").into_response())
 }
 
-async fn respond_to_move(ssh: &SshCommander, headers: &HeaderMap, rel_path: &str) -> DavResult {
-    let dest = destination(headers).ok_or_else(|| {
+async fn respond_to_move(
+    ssh: &SshCommander,
+    headers: &HeaderMap,
+    rel_path: &str,
+    base_path: &str,
+) -> DavResult {
+    let dest = destination(headers, base_path).ok_or_else(|| {
         (
             StatusCode::BAD_REQUEST,
             "Missing or invalid Destination header",
@@ -226,7 +262,12 @@ async fn respond_to_move(ssh: &SshCommander, headers: &HeaderMap, rel_path: &str
     Ok((status, "").into_response())
 }
 
-async fn respond_to_propfind(ssh: &SshCommander, headers: &HeaderMap, rel_path: &str) -> DavResult {
+async fn respond_to_propfind(
+    ssh: &SshCommander,
+    headers: &HeaderMap,
+    rel_path: &str,
+    base_path: &str,
+) -> DavResult {
     let depth = headers
         .get("Depth")
         .and_then(|v| v.to_str().ok())
@@ -254,7 +295,10 @@ async fn respond_to_propfind(ssh: &SshCommander, headers: &HeaderMap, rel_path: 
         }
     }
 
-    let xml = PropFind { files: resources };
+    let xml = PropFind {
+        files: resources,
+        base_path: base_path.to_owned(),
+    };
     let body = xml.render().map_err(err!("Can't render XML"))?;
     let ct = header::HeaderValue::from_static("application/xml; charset=\"utf-8\"");
     Ok((StatusCode::MULTI_STATUS, [(header::CONTENT_TYPE, ct)], body).into_response())
@@ -284,4 +328,47 @@ async fn respond_to_put(ssh: &SshCommander, rel_path: &str, body: Body) -> DavRe
         StatusCode::CREATED
     };
     Ok((status, "").into_response())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn destinations_must_remain_in_the_same_account_namespace() {
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            "destination",
+            "https://files.example/alice/webdav/new%20file.txt"
+                .parse()
+                .unwrap(),
+        );
+        assert_eq!(
+            destination(&headers, "/alice/webdav").as_deref(),
+            Some("new file.txt")
+        );
+        assert!(destination(&headers, "/bob/webdav").is_none());
+        headers.insert("destination", "/webdav/file".parse().unwrap());
+        assert!(destination(&headers, "/alice/webdav").is_none());
+        headers.insert(
+            "destination",
+            "/alice/webdav/%2e%2e/secret".parse().unwrap(),
+        );
+        assert!(destination(&headers, "/alice/webdav").is_none());
+    }
+
+    #[test]
+    fn propfind_resources_use_the_account_namespace() {
+        let xml = PropFind {
+            files: vec![crate::models::FileEntry {
+                name: "notes.txt".to_owned(),
+                rel_path: "notes.txt".to_owned(),
+                ..Default::default()
+            }],
+            base_path: "/alice/webdav".to_owned(),
+        };
+        let body = xml.render().unwrap();
+        assert!(body.contains("/alice/webdav/notes.txt"));
+        assert!(!body.contains(">/webdav/"));
+    }
 }

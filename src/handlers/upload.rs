@@ -198,15 +198,13 @@ async fn prepare_request(
 ) -> Result<(SshCommander, PathBuf), ErrorTemplate> {
     let username =
         get_username_from_session(&request.session, &request.username, &request.url).await?;
-    let csrf = request
-        .session
-        .get::<String>("upload_csrf")
-        .await
-        .ok()
-        .flatten();
-    if csrf.as_deref() != Some(request.csrf.as_str()) || request.csrf.is_empty() {
-        return Err(err(StatusCode::FORBIDDEN, "Invalid upload session"));
-    }
+    verify_csrf(
+        &request.session,
+        "upload_csrf",
+        &request.csrf,
+        "Invalid upload session",
+    )
+    .await?;
 
     let directory = PathBuf::from(&request.directory);
     if !request.directory.is_empty() {

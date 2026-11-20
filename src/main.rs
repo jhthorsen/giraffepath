@@ -68,7 +68,10 @@ async fn main() {
 
     let routes = handlers::routes(state)
         .layer(session_layer)
-        .layer(tower_http::trace::TraceLayer::new_for_http());
+        .layer(tower_http::trace::TraceLayer::new_for_http())
+        .layer(axum::middleware::from_fn(
+            helpers::error_response_middleware,
+        ));
 
     listen(routes)
         .await

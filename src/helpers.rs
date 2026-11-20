@@ -13,7 +13,7 @@ pub use tower_sessions::Session;
 
 pub type HttpResult = Result<Response, ErrorTemplate>;
 
-#[derive(Debug, Template)]
+#[derive(Debug, Clone, Template)]
 #[template(path = "error.html")]
 pub struct ErrorTemplate {
     friendly: String,
@@ -21,9 +21,77 @@ pub struct ErrorTemplate {
     status: StatusCode,
 }
 
+#[derive(Debug, Template)]
+#[template(path = "error_notification.html")]
+struct ErrorNotificationTemplate<'a> {
+    friendly: &'a str,
+    status: StatusCode,
+}
+
+#[derive(Debug, Clone, Copy)]
+enum ErrorPresentation {
+    Page,
+    Notification,
+    ServerSentEvent,
+}
+
+impl ErrorPresentation {
+    fn from_headers(headers: &HeaderMap) -> Self {
+        let wants_event_stream = headers
+            .get(header::ACCEPT)
+            .and_then(|value| value.to_str().ok())
+            .is_some_and(|value| {
+                value
+                    .split(',')
+                    .any(|part| part.trim().starts_with("text/event-stream"))
+            });
+        if wants_event_stream {
+            Self::ServerSentEvent
+        } else if headers.contains_key("x-nonce") {
+            Self::Notification
+        } else {
+            Self::Page
+        }
+    }
+}
+
 impl ErrorTemplate {
+    #[cfg(test)]
     pub(crate) fn status_code(&self) -> StatusCode {
         self.status
+    }
+
+    fn present(&self, presentation: ErrorPresentation) -> Response {
+        let html = match presentation {
+            ErrorPresentation::Page => self.render(),
+            ErrorPresentation::Notification => ErrorNotificationTemplate {
+                friendly: &self.friendly,
+                status: self.status,
+            }
+            .render(),
+            ErrorPresentation::ServerSentEvent => return self.server_sent_event(),
+        };
+        match html {
+            Ok(html) => (self.status, Html(html)).into_response(),
+            Err(err) => (StatusCode::INTERNAL_SERVER_ERROR, err.to_string()).into_response(),
+        }
+    }
+
+    /// Delivered with 200 so EventSource clients dispatch it instead of failing the connection.
+    fn server_sent_event(&self) -> Response {
+        let event = serde_json::json!({
+            "op": "show",
+            "id": "request_error",
+            "text": self.friendly,
+            "status": self.status.as_u16(),
+            "timeout": 0
+        });
+        (
+            StatusCode::OK,
+            [(header::CONTENT_TYPE, "text/event-stream")],
+            format!("event: sse-notification\ndata: {event}\n\n"),
+        )
+            .into_response()
     }
 }
 
@@ -61,10 +129,10 @@ impl IntoResponse for ErrorTemplate {
         if let Some(url) = self.redirect.as_ref() {
             Redirect::to(url).into_response()
         } else {
-            match self.render().map(axum::response::Html) {
-                Ok(html) => (self.status, html).into_response(),
-                Err(err) => (StatusCode::INTERNAL_SERVER_ERROR, err.to_string()).into_response(),
-            }
+            let status = self.status;
+            let mut response = (status, ()).into_response();
+            response.extensions_mut().insert(self);
+            response
         }
     }
 }
@@ -79,6 +147,25 @@ pub fn err(status: StatusCode, friendly: &str) -> ErrorTemplate {
         redirect: None,
         status,
     }
+}
+
+/// Chooses an error representation only after the handler has returned its response.
+pub async fn error_response_middleware(
+    request: axum::http::Request<axum::body::Body>,
+    next: axum::middleware::Next,
+) -> Response {
+    let presentation = ErrorPresentation::from_headers(request.headers());
+    let mut response = next.run(request).await;
+    let Some(error) = response.extensions_mut().remove::<ErrorTemplate>() else {
+        return response;
+    };
+
+    let mut response = error.present(presentation);
+    response.headers_mut().insert(
+        header::VARY,
+        axum::http::HeaderValue::from_static("accept, x-nonce"),
+    );
+    response
 }
 
 pub fn extract_basic_auth(headers: &HeaderMap) -> Option<(String, String)> {
@@ -194,6 +281,54 @@ mod tests {
                 .unwrap(),
             token
         );
+    }
+
+    #[tokio::test]
+    async fn errors_are_presented_according_to_request_headers() {
+        use axum::{Router, body::Body, http::Request, routing::get};
+        use tower::ServiceExt;
+
+        async fn fail() -> HttpResult {
+            Err(err(StatusCode::FORBIDDEN, "No <access>"))
+        }
+        let send = |header: Option<(&'static str, &'static str)>| async move {
+            let app = Router::new()
+                .route("/", get(fail))
+                .layer(axum::middleware::from_fn(error_response_middleware));
+            let mut request = Request::builder().uri("/");
+            if let Some((name, value)) = header {
+                request = request.header(name, value);
+            }
+            let response = app
+                .oneshot(request.body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            let status = response.status();
+            let content_type = response.headers().get(header::CONTENT_TYPE).cloned();
+            let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            (
+                status,
+                content_type,
+                String::from_utf8(body.to_vec()).unwrap(),
+            )
+        };
+
+        let (status, _, body) = send(None).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert!(!body.contains("<access>"));
+
+        let (status, _, body) = send(Some(("x-nonce", "abc"))).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert!(body.contains("notification:show"));
+        assert!(!body.contains("<access>"));
+
+        let (status, content_type, body) = send(Some(("accept", "text/event-stream"))).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(content_type.unwrap(), "text/event-stream");
+        assert!(body.starts_with("event: sse-notification\ndata: "));
+        assert!(body.contains("No <access>"));
     }
 
     #[test]

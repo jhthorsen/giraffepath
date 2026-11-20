@@ -1,0 +1,1 @@
+<span hidden data-swap="append:#notifications" data-error-status="{{ status }}" data-error-message="{{ friendly }}" on:load="ctx.dispatch(document, 'notification:show', {id: 'request_error', text: el.dataset.errorMessage, timeout: 0}); el.remove()"></span>

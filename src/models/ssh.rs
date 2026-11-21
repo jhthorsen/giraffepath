@@ -144,6 +144,42 @@ impl SshConnectionPool {
     }
 
     pub async fn open(&self, username: &str, connection_id: &str) -> Result<SshCommander> {
+        self.open_with(username, connection_id, self.connect(username))
+            .await
+    }
+
+    async fn connect(&self, username: &str) -> Result<ssh2::Session> {
+        let addr = env_or("GIRAFFEPATH_DEFAULT_SSH_HOST", "localhost:22");
+
+        // TODO Would be nice if password protected keys could be supported
+        let private_key = self.users_dir.join(format!("{username}/{addr}.pem"));
+
+        tracing::info!(
+            connection_id = username.to_string(),
+            private_key = private_key.to_str(),
+            "Connecting to SSH"
+        );
+        let tcp = TcpStream::connect(addr)?;
+        let mut session = ssh2::Session::new()?;
+        session.set_tcp_stream(tcp);
+        session.set_timeout(15_000);
+        session.set_compress(true);
+        session.handshake()?;
+        session.userauth_pubkey_file(username, None, &private_key, None)?;
+
+        if session.authenticated() {
+            Ok(session)
+        } else {
+            Err(Error::Auth("Authentication failed".into()))
+        }
+    }
+
+    async fn open_with(
+        &self,
+        username: &str,
+        connection_id: &str,
+        connect: impl Future<Output = Result<ssh2::Session>>,
+    ) -> Result<SshCommander> {
         let mut pool = self.connections.lock().await;
         let key = (username.to_string(), connection_id.to_string());
         if let Some(ssh) = pool.get(&key)
@@ -154,7 +190,7 @@ impl SshConnectionPool {
 
         let (tx, rx) = mpsc::channel(16); // TODO Is 16 enough for the channel buffer?
         let (close, closed) = oneshot::channel();
-        let ssh = self.connect(username).await?;
+        let ssh = connect.await?;
         tokio::spawn(spawn(rx, closed, ssh));
 
         #[rustfmt::skip]
@@ -181,32 +217,6 @@ impl SshConnectionPool {
             },
         );
         Ok(commander)
-    }
-
-    async fn connect(&self, username: &str) -> Result<ssh2::Session> {
-        let addr = env_or("GIRAFFEPATH_DEFAULT_SSH_HOST", "localhost:22");
-
-        // TODO Would be nice if password protected keys could be supported
-        let private_key = self.users_dir.join(format!("{username}/{addr}.pem"));
-
-        tracing::info!(
-            connection_id = username.to_string(),
-            private_key = private_key.to_str(),
-            "Connecting to SSH"
-        );
-
-        let tcp = TcpStream::connect(addr)?;
-        let mut session = ssh2::Session::new()?;
-        session.set_tcp_stream(tcp);
-        session.set_compress(true);
-        session.handshake()?;
-        session.userauth_pubkey_file(username, None, &private_key, None)?;
-
-        if session.authenticated() {
-            Ok(session)
-        } else {
-            Err(Error::Auth("Authentication failed".into()))
-        }
     }
 }
 
@@ -682,6 +692,18 @@ async fn spawn(
             SshCommand::WriteFile { rel_path, chunks, policy, respond_to } => respond_to.send(sftp::write_file_stream(&sftp, &home, &rel_path, chunks, policy).await).ok(),
             SshCommand::CheckUploadConflict { rel_path, respond_to } => respond_to.send(sftp::check_upload_conflict(&sftp, &home, &rel_path)).ok(),
         };
+
+        // libssh2 socket send, timeout, disconnect, socket timeout, receive, and bad socket.
+        if ssh2::Error::last_session_error(&ssh).is_some_and(|error| {
+            matches!(
+                error.code(),
+                ssh2::ErrorCode::Session(-7 | -9 | -13 | -30 | -43 | -45)
+            )
+        }) {
+            // Closing the queue lets the pool reconnect without replaying commands.
+            drop(rx);
+            break;
+        }
     }
 
     Ok(())
@@ -741,6 +763,110 @@ mod tests {
         }
     }
 
+    // Use an SSH fixture whose SFTP starting directory is a disposable directory.
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "requires SSH_TEST_ADDR, SSH_TEST_USER and SSH_TEST_KEY"]
+    async fn dropped_ssh_connection_is_replaced_without_replaying_upload() {
+        use std::io::Write;
+        use std::net::Shutdown;
+        use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+        let addr = std::env::var("SSH_TEST_ADDR").unwrap();
+        let user = std::env::var("SSH_TEST_USER").unwrap();
+        let key = PathBuf::from(std::env::var_os("SSH_TEST_KEY").unwrap());
+        let id = format!(
+            "reconnect-{}",
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        );
+        let source = TcpStream::connect(&addr).unwrap();
+        let socket = source.try_clone().unwrap();
+        let pool = SshConnectionPool::new("unused-test-users");
+        let old = pool
+            .open_with(&user, &id, async { test_session(source, &user, &key) })
+            .await
+            .unwrap();
+
+        assert!(old.stat(Path::new("Public/missing")).await.is_err());
+        let reused = pool
+            .open_with(&user, &id, async {
+                panic!("ordinary file errors must not reconnect")
+            })
+            .await
+            .unwrap();
+        assert!(reused.tx.same_channel(&old.tx));
+
+        let verifier = test_session(TcpStream::connect(&addr).unwrap(), &user, &key)
+            .unwrap()
+            .sftp()
+            .unwrap();
+        let destination = PathBuf::from(&id);
+        let temporary = PathBuf::from(format!(".{id}.giraffepath"));
+        assert!(!old.can_access(&destination, Access::WriteFile));
+        verifier
+            .create(Path::new(&format!(".config/giraffepath/{id}.acl")))
+            .unwrap()
+            .write_all(format!("rw /{id}\n").as_bytes())
+            .unwrap();
+
+        let (upload, chunks) = mpsc::channel(2);
+        let (respond_to, outcome) = oneshot::channel();
+        old.tx
+            .send(SshCommand::WriteFile {
+                rel_path: destination.clone(),
+                chunks,
+                policy: UploadPolicy::Replace,
+                respond_to,
+            })
+            .await
+            .unwrap();
+        upload.send(UploadChunk::Data(vec![1])).await.unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !verifier
+            .stat(&temporary)
+            .is_ok_and(|stat| stat.size == Some(1))
+        {
+            assert!(Instant::now() < deadline, "upload did not start");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+
+        let (respond_to, queued) = oneshot::channel();
+        old.tx
+            .send(SshCommand::MakeDir {
+                rel_path: destination.with_extension("queued"),
+                mode: 0o700,
+                respond_to,
+            })
+            .await
+            .unwrap();
+        socket.shutdown(Shutdown::Both).unwrap();
+        upload.send(UploadChunk::Complete).await.unwrap();
+        assert!(outcome.await.unwrap().is_err());
+        assert!(
+            queued.await.is_err(),
+            "failed worker must not drain queued commands"
+        );
+        assert!(old.tx.is_closed());
+
+        let fresh = pool
+            .open_with(&user, &id, async {
+                test_session(TcpStream::connect(&addr)?, &user, &key)
+            })
+            .await
+            .unwrap();
+        assert!(!fresh.tx.same_channel(&old.tx));
+        assert!(fresh.can_access(&destination, Access::WriteFile));
+        assert!(fresh.stat(Path::new("")).await.is_ok());
+        assert!(verifier.stat(&destination).is_err(), "upload was replayed");
+        assert!(
+            verifier
+                .stat(&destination.with_extension("queued"))
+                .is_err()
+        );
+    }
+
     async fn insert_connection(
         pool: &SshConnectionPool,
         username: &str,
@@ -765,5 +891,14 @@ mod tests {
             },
         );
         (commander, rx, closed)
+    }
+
+    fn test_session(tcp: TcpStream, username: &str, private_key: &Path) -> Result<ssh2::Session> {
+        let mut session = ssh2::Session::new()?;
+        session.set_tcp_stream(tcp);
+        session.set_timeout(15_000);
+        session.handshake()?;
+        session.userauth_pubkey_file(username, None, private_key, None)?;
+        Ok(session)
     }
 }

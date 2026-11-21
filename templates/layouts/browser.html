@@ -11,16 +11,9 @@
   <aside id="file_browser_sidebar" data-swap="keep" data-src="/{{ username | urlencode }}/bookmarks?sidebar=true"
     aria-label="Browse locations" on:load="ctx.fetch(el.dataset.src)" on:refresh-bookmarks="ctx.fetch(el.dataset.src)">
     {% include "partials/sidebar_brand.html" %}
-    <nav>
-      <p class="placeholder">Loading locations…</p>
-      <ul>
-        <li><a href="/{{ username | urlencode }}/trash"><span class="icon" aria-hidden="true">&#xf1f8;</span>Trash</a>
-        </li>
-        <li><a href="/{{ username | urlencode }}/account"><span class="icon"
-              aria-hidden="true">&#xf007;</span>Account</a>
-        </li>
-      </ul>
-    </nav>
+    <p class="placeholder">Loading locations…</p>
+    <a class="sidebar-account" href="/{{ username | urlencode }}/account"><span class="icon"
+        aria-hidden="true">&#xf007;</span>Account</a>
   </aside>
   {% block browser_content %}{% endblock %}
 </div>
@@ -76,6 +69,10 @@
       flex: none;
     }
 
+    .sidebar-account {
+      margin-top: auto;
+    }
+
     .sidebar-brand {
       display: flex;
       align-items: center;
@@ -97,26 +94,17 @@
     }
 
     nav {
-      display: flex;
-      flex: 1;
-      flex-direction: column;
+      display: block;
+    }
+
+    hr {
+      margin: 0.4rem 0;
     }
 
     ul {
       display: block;
       margin: 0;
       padding: 0;
-
-      &:not(:first-child) {
-        margin-top: 0.4rem;
-        padding-top: 0.4rem;
-        border-top: 1px solid var(--pico-muted-border-color);
-      }
-
-      &:last-child {
-        margin-top: auto;
-        margin-bottom: var(--pico-block-spacing-vertical);
-      }
     }
 
     li {
@@ -232,17 +220,22 @@
       background-color: color-mix(in srgb, var(--pico-primary) 8%, transparent);
     }
 
-    th {
-      padding: calc(var(--pico-spacing) / 2);
-    }
-
+    th,
     td {
-      padding: 0.25em calc(var(--pico-spacing) / 2);
+      padding: calc(var(--pico-spacing) / 2) 0.15rem;
     }
 
     a,
     a:hover {
       --pico-text-decoration: none !important;
+    }
+
+    a,
+    button {
+      margin: 0;
+      padding: 0;
+      border: 0;
+      background: transparent;
     }
 
     .name {
@@ -265,10 +258,10 @@
         }
       }
 
-      small.directory {
-        display: block;
-        color: var(--pico-muted-color);
-        font-size: 0.8em;
+      input {
+        width: 100%;
+        margin-inline: 0;
+        margin-block: calc(var(--pico-form-element-spacing-vertical) * -1) !important;
       }
 
       .denied-directory {

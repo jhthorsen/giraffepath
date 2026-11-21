@@ -1,4 +1,4 @@
-{% macro file_icon(is_dir, ext) %}
+{% macro file_icon(is_dir, ext, rel_path) %}
 <span class="icon {% if is_dir %}directory{% else if ext == " rs" || ext=="go" || ext=="c" || ext=="h" || ext=="cc" ||
   ext=="cpp" || ext=="cxx" || ext=="hpp" || ext=="hxx" || ext=="java" %}code{% else if ext=="js" || ext=="mjs" ||
   ext=="cjs" || ext=="ts" || ext=="tsx" %}javascript{% else if ext=="html" || ext=="htm" || ext=="css" || ext=="scss" ||
@@ -8,7 +8,7 @@
   %}document{% else if ext=="zip" || ext=="gz" || ext=="bz2" || ext=="xz" || ext=="tar" || ext=="7z" || ext=="rar"
   %}archive{% else if ext=="png" || ext=="jpg" || ext=="jpeg" || ext=="gif" || ext=="webp" || ext=="svg" %}image{% else
   if ext=="mp3" || ext=="wav" || ext=="ogg" || ext=="flac" || ext=="m4a" %}audio{% else if ext=="mp4" || ext=="mkv" ||
-  ext=="mov" || ext=="webm" %}video{% else %}file{% endif %}">{% if is_dir %}&#xf024b;{% else if ext == "rs"
+  ext=="mov" || ext=="webm" %}video{% else %}file{% endif %}">{% if is_dir %}{% if rel_path == "Desktop" %}&#xf108;{% else if rel_path == "Documents" %}&#xf0f6;{% else if rel_path == "Downloads" %}&#xf019;{% else if rel_path == "Music" %}&#xf001;{% else if rel_path == "Pictures" %}&#xf03e;{% else if rel_path == "Videos" %}&#xf03d;{% else %}&#xf024b;{% endif %}{% else if ext == "rs"
   %}&#xe7a8;{% else if ext == "js" || ext == "mjs" || ext == "cjs" %}&#xe74e;{% else if ext == "ts" || ext == "tsx"
   %}&#xe628;{% else if ext == "html" || ext == "htm" %}&#xf13b;{% else if ext == "css" || ext == "scss" || ext == "sass"
   || ext == "less" %}&#xe749;{% else if ext == "py" %}&#xe606;{% else if ext == "go" %}&#xe724;{% else if ext == "java"

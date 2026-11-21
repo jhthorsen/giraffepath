@@ -3,9 +3,20 @@
   {% include "partials/sidebar_brand.html" %}
   <nav>
     <ul>
-      <li><a href="/{{ username | urlencode }}/browse">Home</a></li>
+      <li><a href="/{{ username | urlencode }}/browse"><span class="icon" aria-hidden="true">&#xf015;</span>Home</a></li>
       {% for location in common_locations %}
-      <li><a href="/{{ username | urlencode }}/browse/{{ location.rel_path | urlencode }}">{{ location.name }}</a></li>
+      <li>
+        <a href="/{{ username | urlencode }}/browse/{{ location.rel_path | urlencode }}"><span class="icon"
+            aria-hidden="true">{%- match location.name.as_str() -%}
+            {%- when "Desktop" -%}&#xf108;
+            {%- when "Documents" -%}&#xf0f6;
+            {%- when "Downloads" -%}&#xf019;
+            {%- when "Music" -%}&#xf001;
+            {%- when "Pictures" -%}&#xf03e;
+            {%- when "Videos" -%}&#xf03d;
+            {%- else -%}&#xf07b;
+            {%- endmatch -%}</span>{{ location.name }}</a>
+      </li>
       {% endfor %}
     </ul>
 
@@ -13,13 +24,16 @@
     <hr>
     <ul>
       {% for location in bookmarked_directories %}
-      <li><a href="/{{ username | urlencode }}/browse/{{ location.rel_path | urlencode }}">{{ location.name }}</a></li>
+      <li>
+        <a href="/{{ username | urlencode }}/browse/{{ location.rel_path | urlencode }}"><span class="icon"
+            aria-hidden="true">&#xf02e;</span>{{ location.name }}</a>
+      </li>
       {% endfor %}
     </ul>
     {% endif %}
   </nav>
   <div class="sidebar-account">
     <hr>
-    <a href="/{{ username | urlencode }}/account">Account</a>
+    <a href="/{{ username | urlencode }}/account"><span class="icon" aria-hidden="true">&#xf007;</span>Account</a>
   </div>
 </aside>

@@ -91,13 +91,13 @@
             {% if denied_directories.contains(file.rel_path.as_str()) %}
             <span class="action-browse denied-directory" aria-disabled="true"
               title="You do not have access to this directory">
-              {{ macros::file_icon(file.is_dir, file.extension().unwrap_or_default().to_ascii_lowercase()) }}
+              {{ macros::file_icon(file.is_dir, file.extension().unwrap_or_default().to_ascii_lowercase(), file.rel_path) }}
               {{ file.name }} <span class="access-denied" aria-label="Access denied">&#128274;</span></span>
             {% else %}
             <a href="/{{ username | urlencode }}/{% if file.is_dir %}browse{% else %}blob{% endif %}/{{ file.rel_path | urlencode }}"
               class="action-{% if file.is_dir %}browse{% else %}blob{% endif %}" title="{{ file.name }}" {% if
               file.is_dir %}data-upload-target="{{ file.rel_path }}" {% endif %}>
-              {{ macros::file_icon(file.is_dir, file.extension().unwrap_or_default().to_ascii_lowercase()) }}
+              {{ macros::file_icon(file.is_dir, file.extension().unwrap_or_default().to_ascii_lowercase(), file.rel_path) }}
               {{ file.name }}</a>
             {% endif %}
           </td>

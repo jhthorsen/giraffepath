@@ -44,7 +44,7 @@
         {% for result in results %}
         <tr data-rel-path="{{ result.file.rel_path }}">
           <td class="file-icon">
-            {{ macros::file_icon(result.file.is_dir, result.file.extension().unwrap_or_default().to_ascii_lowercase())
+            {{ macros::file_icon(result.file.is_dir, result.file.extension().unwrap_or_default().to_ascii_lowercase(), result.file.rel_path)
             }}
           </td>
           <td class="name">

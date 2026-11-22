@@ -4,6 +4,7 @@
 
 - GiraffePath is a Rust 2024 web application providing a file browser and WebDAV server over SSH/SFTP, with OIDC authentication.
 - Rust source lives in `src/`, HTML templates in `templates/`, and static assets in `static/`.
+- This project is not in production. Backward compatibility is not a concern; change APIs, data formats, routes, and configuration freely without migrations or compatibility shims.
 
 ## Setup and validation
 

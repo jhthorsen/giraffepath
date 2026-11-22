@@ -16,7 +16,10 @@ pub async fn index(
 ) -> HttpResult {
     let username = get_username_from_session(&session, &username, &url).await?;
     let page = Account {
-        breadcrumbs: Vec::new(),
+        breadcrumbs: vec![super::Breadcrumb::link(
+            "account",
+            format!("/{}/account", urlencoding::encode(&username)),
+        )],
         ctx,
         username,
     };

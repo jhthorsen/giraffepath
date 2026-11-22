@@ -1,0 +1,21 @@
+{% extends "layouts/browser.html" %}
+{% block title %}Base ACL{% endblock %}
+{% block browser_content %}
+<main id="acl_page" aria-labelledby="acl_title">
+  <header>
+    <h1 id="acl_title">Base ACL</h1>
+    <p class="placeholder">This is the ceiling for the web interface and every WebDAV credential. It is read-only
+      here and can only be changed by the administrator on the server.</p>
+  </header>
+  <pre id="base_acl_text" aria-label="base.acl contents"><code>{{ text }}</code></pre>
+</main>
+<style nonce="{{ ctx.nonce }}">
+  #acl_page {
+    justify-self: start;
+    width: 100%;
+    padding: var(--pico-block-spacing-vertical) var(--pico-block-spacing-horizontal);
+    max-width: 50em;
+    overflow: auto;
+  }
+</style>
+{% endblock %}

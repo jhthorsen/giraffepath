@@ -1,0 +1,81 @@
+{% extends "layouts/browser.html" %}
+{% block title %}ACL for {{ connection_id }}{% endblock %}
+{% block browser_content %}
+<main id="acl_page" aria-labelledby="acl_title">
+  <header>
+    <h1 id="acl_title">ACL for {{ connection_id }}</h1>
+    <p class="placeholder">One rule per line: The last matching rule wins.
+      These rules can only narrow what the
+      <a href="/{{ username | urlencode }}/account/acl/base">base ACL</a> already allows.
+      A pattern also covers everything below a matching directory.
+      The pattern must start with <code>/</code> and is relative to your home directory. Paths without a
+      matching rule are denied.
+    </p>
+    <details>
+      <summary role="button" class="secondary">Rules</summary>
+      <dl>
+        <dt><code>-</code></dt>
+        <dd>No access. Hides the path and blocks all reading and writing.</dd>
+        <dt><code>r</code></dt>
+        <dd>Read only. List directories and download files, but not change anything.</dd>
+        <dt><code>rw</code></dt>
+        <dd>Write. Upload, create, rename and delete. Includes read access.</dd>
+        <dt><code>#</code></dt>
+        <dd>Blank lines and lines starting with <code>#</code> are ignored.</dd>
+        <dt><code>*</code></dt>
+        <dd>Matches within a single path segment.</dd>
+        <dt><code>**</code></dt>
+        <dd>Matches across directories.</dd>
+        <dt><code>?</code></dt>
+        <dd>Matches a single character.</dd>
+      </dl>
+    </details>
+  </header>
+  {% if !message.is_empty() %}<p role="status">{{ message }}</p>{% endif %}
+  {% if !errors.is_empty() %}
+  <ul id="acl_errors" role="alert">
+    {% for error in errors %}<li>{{ error }}</li>{% endfor %}
+  </ul>
+  {% endif %}
+  <form id="acl_form" action="/{{ username | urlencode }}/account/acl/{{ connection_id | urlencode }}" method="post"
+    data-history="none" on:load>
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <label for="acl_text">Rules</label>
+    <textarea id="acl_text" name="text" spellcheck="false" autocomplete="off" autocapitalize="none"
+      maxlength="65536">{{ text }}</textarea>
+    <input type="submit" value="Save ACL">
+  </form>
+</main>
+<style nonce="{{ ctx.nonce }}">
+  #acl_page {
+    justify-self: start;
+    width: 100%;
+    padding: var(--pico-block-spacing-vertical) var(--pico-block-spacing-horizontal);
+    max-width: 50em;
+    overflow: auto;
+
+    summary {
+      width: fit-content;
+    }
+
+    dl {
+      display: grid;
+      grid-template-columns: auto 1fr;
+      grid-gap: 4px 16px;
+    }
+
+    dt {
+      font-weight: bold;
+    }
+
+    dd {
+      margin: 0;
+    }
+
+    textarea {
+      min-height: 30vh;
+      max-height: 60vh;
+    }
+  }
+</style>
+{% endblock %}

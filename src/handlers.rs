@@ -1,6 +1,7 @@
 use axum::routing::{any, get, head, post};
 
 mod account;
+mod acl;
 mod action;
 mod app_credentials;
 mod auth;
@@ -28,6 +29,8 @@ pub fn routes(state: super::AppState) -> axum::Router {
     .route("/{username}", get(browse::browse_from_root))
     .route("/{username}/", get(browse::browse_from_root))
     .route("/{username}/account", get(account::index))
+    .route("/{username}/account/acl/base", get(acl::base))
+    .route("/{username}/account/acl/{connection_id}", get(acl::edit).post(acl::save))
     .route("/{username}/account/credentials", get(app_credentials::index).post(app_credentials::create))
     .route("/{username}/account/credentials/{connection_id}/delete", post(app_credentials::delete))
     .route("/{username}/account/credentials/{connection_id}/regenerate", post(app_credentials::regenerate))
@@ -57,11 +60,22 @@ pub fn routes(state: super::AppState) -> axum::Router {
 }
 
 struct Breadcrumb {
+    /// Explicit link target; when `None` the link is derived from `rel_path`.
+    pub href: Option<String>,
     pub name: String,
     pub rel_path: String,
 }
 
 impl Breadcrumb {
+    /// A breadcrumb pointing at an explicit URL outside the file browser.
+    fn link(name: impl Into<String>, href: impl Into<String>) -> Breadcrumb {
+        Breadcrumb {
+            href: Some(href.into()),
+            name: name.into(),
+            rel_path: String::new(),
+        }
+    }
+
     fn make_breadcrumbs(rel_dir: &str) -> Vec<Breadcrumb> {
         rel_dir
             .split('/')
@@ -74,6 +88,7 @@ impl Breadcrumb {
                 }
                 rel_path.push_str(part);
                 Some(Breadcrumb {
+                    href: None,
                     name: part.to_string(),
                     rel_path: rel_path.clone(),
                 })

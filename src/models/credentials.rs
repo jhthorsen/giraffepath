@@ -68,6 +68,13 @@ impl CredentialStore {
 
     pub async fn create(&self, username: &str, connection_id: &str) -> io::Result<String> {
         check_id(connection_id)?;
+        // "base" is the read-only base ACL page at /account/acl/base.
+        if connection_id == "base" {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "Reserved connection ID",
+            ));
+        }
 
         let store = self.clone();
         let username = username.to_owned();
@@ -150,6 +157,19 @@ impl CredentialStore {
         }
     }
 
+    /// Reads the raw ACL text of an existing credential.
+    pub async fn read_acl(&self, username: &str, connection_id: &str) -> io::Result<String> {
+        self.require_credential(username, connection_id).await?;
+        let path = acl_path(&self.data_dir, username, connection_id)?;
+        run_blocking(move || crate::models::acl::Acl::read_text(&path)).await
+    }
+
+    /// Reads `base.acl` for display. There is deliberately no way to write it.
+    pub async fn read_base_acl(&self, username: &str) -> io::Result<String> {
+        let path = acl_dir(&self.data_dir, username)?.join("base.acl");
+        run_blocking(move || crate::models::acl::Acl::read_text(&path)).await
+    }
+
     pub async fn regenerate(&self, username: &str, connection_id: &str) -> io::Result<String> {
         check_id(connection_id)?;
 
@@ -186,6 +206,21 @@ impl CredentialStore {
         .await
     }
 
+    /// Replaces the ACL of an existing credential. `base.acl` can never be written here.
+    pub async fn write_acl(
+        &self,
+        username: &str,
+        connection_id: &str,
+        text: &str,
+    ) -> io::Result<()> {
+        crate::models::acl::Acl::validate_text(text)
+            .map_err(|errors| io::Error::new(io::ErrorKind::InvalidInput, errors.join("; ")))?;
+        self.require_credential(username, connection_id).await?;
+        let path = acl_path(&self.data_dir, username, connection_id)?;
+        let text = text.to_owned();
+        run_blocking(move || write_acl_file(&path, &text)).await
+    }
+
     async fn ensure_user_loaded(&self, username: &str) -> io::Result<()> {
         if self.users.read().await.contains_key(username) {
             return Ok(());
@@ -204,6 +239,23 @@ impl CredentialStore {
             Ok(())
         })
         .await
+    }
+
+    async fn require_credential(&self, username: &str, connection_id: &str) -> io::Result<()> {
+        check_id(connection_id)?;
+        if self
+            .list(username)
+            .await?
+            .iter()
+            .any(|entry| entry.connection_id == connection_id)
+        {
+            Ok(())
+        } else {
+            Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                "Unknown connection ID",
+            ))
+        }
     }
 }
 
@@ -244,12 +296,14 @@ fn account_exists(directory: &Path, username: &str) -> io::Result<bool> {
     ))
 }
 
-fn acl_path(data_dir: &Path, username: &str, connection_id: &str) -> io::Result<PathBuf> {
+fn acl_dir(data_dir: &Path, username: &str) -> io::Result<PathBuf> {
     let user_dir = store_path(data_dir, username)?;
     let user_dir = user_dir.parent().unwrap_or(data_dir);
-    Ok(user_dir
-        .join("acl")
-        .join(format!("{}.acl", ssh_connection_id(connection_id))))
+    Ok(user_dir.join("acl"))
+}
+
+fn acl_path(data_dir: &Path, username: &str, connection_id: &str) -> io::Result<PathBuf> {
+    Ok(acl_dir(data_dir, username)?.join(format!("{}.acl", ssh_connection_id(connection_id))))
 }
 
 fn argon2() -> Argon2<'static> {
@@ -352,6 +406,25 @@ fn save(data_dir: &Path, username: &str, credentials: &[AppCredential]) -> io::R
         }
         file.sync_all()?;
         fs::rename(&temporary, &path)
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(temporary);
+    }
+    result
+}
+
+fn write_acl_file(path: &Path, text: &str) -> io::Result<()> {
+    fs::create_dir_all(path.parent().expect("ACL directory"))?;
+    let temporary = path.with_extension(format!("{}.tmp", random_string(16)));
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&temporary)?;
+    let result = (|| {
+        file.write_all(text.as_bytes())?;
+        file.sync_all()?;
+        fs::rename(&temporary, path)
     })();
     if result.is_err() {
         let _ = fs::remove_file(temporary);
@@ -476,6 +549,46 @@ mod tests {
             CredentialStore::new(&dir).list("alice").await.unwrap()[0].connection_id,
             "phone"
         );
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn acl_editing_only_touches_existing_app_acls() {
+        let dir = temp_dir();
+        let store = CredentialStore::new(&dir);
+        assert!(store.create("alice", "base").await.is_err());
+        store.create("alice", "finder").await.unwrap();
+        let base = store.read_base_acl("alice").await.unwrap();
+        let base_path = acl_dir(&dir, "alice").unwrap().join("base.acl");
+
+        store
+            .write_acl("alice", "finder", "rw /Public\n")
+            .await
+            .unwrap();
+        assert_eq!(
+            store.read_acl("alice", "finder").await.unwrap(),
+            "rw /Public\n"
+        );
+
+        for id in ["base", "web", "../base", "unknown"] {
+            assert!(
+                store.write_acl("alice", id, "rw /**").await.is_err(),
+                "{id}"
+            );
+            assert!(store.read_acl("alice", id).await.is_err(), "{id}");
+        }
+        assert!(
+            store
+                .write_acl("alice", "finder", "rw Documents")
+                .await
+                .is_err()
+        );
+        assert_eq!(
+            store.read_acl("alice", "finder").await.unwrap(),
+            "rw /Public\n"
+        );
+        assert_eq!(fs::read_to_string(base_path).unwrap(), base);
+        assert!(!acl_dir(&dir, "alice").unwrap().join("web.acl").exists());
         fs::remove_dir_all(dir).unwrap();
     }
 

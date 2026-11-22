@@ -1,7 +1,9 @@
 <ul id="breadcrumbs" on:load="el.scrollLeft = el.scrollWidth">
   <li><a href="/">{{ username }}</a> <span class="slash">/</span></li>
   {% for breadcrumb in breadcrumbs | defined_or([]) %}
-  {% if loop.last %}
+  {% if let Some(href) = breadcrumb.href %}
+  <li><a href="{{ href }}">{{ breadcrumb.name }}</a>{% if !loop.last %} <span class="slash">/</span>{% endif %}</li>
+  {% else if loop.last %}
   <li><a href="/{{ username }}/{{ last_breadcrumb_action | defined_or(" browse") }}/{{ breadcrumb.rel_path }}">{{
       breadcrumb.name }}</a></li>
   {% else %}

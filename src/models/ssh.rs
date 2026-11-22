@@ -49,10 +49,6 @@ pub(super) enum SshCommand {
         respond_to: oneshot::Sender<Result<FileEntry>>,
         permit: tokio::sync::SemaphorePermit<'static>,
     },
-    ReadAcl {
-        name: String,
-        respond_to: oneshot::Sender<Result<Acl>>,
-    },
     ReadDir {
         rel_path: PathBuf,
         respond_to: oneshot::Sender<Result<Vec<FileEntry>>>,
@@ -188,24 +184,16 @@ impl SshConnectionPool {
             return Ok(ssh.commander.clone());
         }
 
+        let acl_dir = self.users_dir.join(username).join("acl");
+        let acl = Acl::read_for_connection(&acl_dir, connection_id)?;
+
         let (tx, rx) = mpsc::channel(16); // TODO Is 16 enough for the channel buffer?
         let (close, closed) = oneshot::channel();
         let ssh = connect.await?;
         tokio::spawn(spawn(rx, closed, ssh));
 
-        #[rustfmt::skip]
-        let acl = {
-            let (otx, orx) = oneshot::channel();
-            tx.send(SshCommand::ReadAcl { name: connection_id.to_owned(), respond_to: otx }).await?;
-            match orx.await {
-                Ok(Ok(acl)) => acl,
-                _ => Acl::default(),
-            }
-        };
-
         let commander = SshCommander {
             acl: Arc::new(RwLock::new(acl)),
-            connection_id: connection_id.to_owned(),
             tx,
         };
 
@@ -223,7 +211,6 @@ impl SshConnectionPool {
 #[derive(Clone)]
 pub struct SshCommander {
     acl: Arc<RwLock<Acl>>,
-    connection_id: String,
     tx: mpsc::Sender<SshCommand>,
 }
 
@@ -249,7 +236,7 @@ impl SshCommander {
 
     pub fn can_access(&self, rel_path: &Path, level: Access) -> bool {
         let acl = self.acl.read().unwrap();
-        acl.find_rule(rel_path).check(level)
+        acl.check(rel_path, level)
     }
 
     pub fn can_read_file(&self, rel_path: &Path) -> bool {
@@ -483,11 +470,9 @@ impl SshCommander {
         rx.await.map_err(|_| Error::Ssh("Failed to receive MoveTo response".into()))?
     }
 
-    #[rustfmt::skip]
-    pub async fn read_acl(&self) -> Result<Acl> {
-        let (tx, rx) = oneshot::channel();
-        self.tx.send(SshCommand::ReadAcl { name: self.connection_id.clone(), respond_to: tx }).await?;
-        rx.await.map_err(|_| Error::Ssh("Failed to receive Acl".into()))?
+    /// Returns the ACL loaded when the connection was opened, as used by `can_access`.
+    pub fn read_acl(&self) -> Acl {
+        self.acl.read().unwrap().clone()
     }
 
     pub async fn read_bookmarks(&self) -> Result<Vec<String>> {
@@ -681,7 +666,6 @@ async fn spawn(
             SshCommand::ReadFileStream { rel_path, start, end, chunks, respond_to } => { sftp::read_file_stream(&sftp, &home, &rel_path, start, end, chunks, respond_to).await; None },
             SshCommand::CreateDirectoryZipStream { rel_path, chunks, respond_to, permit: _permit } => { sftp::create_directory_zip_stream(&sftp, &ssh, &home, &rel_path, chunks, respond_to).await; None },
             SshCommand::CreateDirectoryZip { rel_path, respond_to } => respond_to.send(sftp::create_directory_zip(&sftp, &ssh, &home, &rel_path)).ok(),
-            SshCommand::ReadAcl { name, respond_to } => respond_to.send(sftp::read_acl(&sftp, &home, &name)).ok(),
             SshCommand::ReadDir { rel_path, respond_to } => respond_to.send(sftp::read_dir(&sftp, &home, &rel_path)).ok(),
             SshCommand::ReadSmallFile { rel_path, max_size, respond_to } => respond_to.send(sftp::read_small_file(&sftp, &home, &rel_path, max_size)).ok(),
             SshCommand::ModifyBookmarks { rel_path, add, respond_to } => respond_to.send(sftp::modify_bookmarks(&sftp, &home, &rel_path, add)).ok(),
@@ -767,7 +751,6 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     #[ignore = "requires SSH_TEST_ADDR, SSH_TEST_USER and SSH_TEST_KEY"]
     async fn dropped_ssh_connection_is_replaced_without_replaying_upload() {
-        use std::io::Write;
         use std::net::Shutdown;
         use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -783,7 +766,8 @@ mod tests {
         );
         let source = TcpStream::connect(&addr).unwrap();
         let socket = source.try_clone().unwrap();
-        let pool = SshConnectionPool::new("unused-test-users");
+        let users_dir = std::env::temp_dir().join(format!("giraffepath-{id}"));
+        let pool = SshConnectionPool::new(&users_dir);
         let old = pool
             .open_with(&user, &id, async { test_session(source, &user, &key) })
             .await
@@ -805,11 +789,16 @@ mod tests {
         let destination = PathBuf::from(&id);
         let temporary = PathBuf::from(format!(".{id}.giraffepath"));
         assert!(!old.can_access(&destination, Access::WriteFile));
-        verifier
-            .create(Path::new(&format!(".config/giraffepath/{id}.acl")))
-            .unwrap()
-            .write_all(format!("rw /{id}\n").as_bytes())
+        for name in ["base", id.as_str()] {
+            std::fs::write(
+                users_dir
+                    .join(&user)
+                    .join("acl")
+                    .join(format!("{name}.acl")),
+                format!("rw /{id}\n"),
+            )
             .unwrap();
+        }
 
         let (upload, chunks) = mpsc::channel(2);
         let (respond_to, outcome) = oneshot::channel();
@@ -880,7 +869,6 @@ mod tests {
         let (close, closed) = oneshot::channel();
         let commander = SshCommander {
             acl: Arc::new(RwLock::new(Acl::default())),
-            connection_id: connection_id.to_owned(),
             tx,
         };
         pool.connections.lock().await.insert(

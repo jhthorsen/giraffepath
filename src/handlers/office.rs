@@ -256,8 +256,7 @@ pub async fn callback(
         .map_err(|err| bad_request(&err.to_string()))?;
 
     // Re-check both source and destination ACLs, including converted sibling files.
-    #[rustfmt::skip]
-    let acl = ssh.read_acl().await.map_err(|_| bad_request("Cannot read ACL"))?;
+    let acl = ssh.read_acl();
 
     check_callback_acl(&acl, &grant.path, &save_path)?;
 
@@ -341,11 +340,8 @@ pub async fn editor(
         ));
     }
 
-    let acl = ssh.read_acl().await?;
-    let editable = *can_edit
-        && acl
-            .find_rule(FilePath::new(&file.rel_path))
-            .check(Access::WriteFile);
+    let acl = ssh.read_acl();
+    let editable = *can_edit && acl.check(FilePath::new(&file.rel_path), Access::WriteFile);
 
     let key = document_key(&username, &file);
     let mut grant = Grant {
@@ -461,9 +457,7 @@ pub async fn file(State(app): State<AppState>, Query(query): Query<TokenQuery>) 
     let ssh = app.ssh_connection_pool.open(&grant.sub, "web").await?;
     if !ssh
         .read_acl()
-        .await?
-        .find_rule(FilePath::new(&grant.path))
-        .check(Access::ReadFile)
+        .check(FilePath::new(&grant.path), Access::ReadFile)
     {
         return Err(err(StatusCode::FORBIDDEN, "Read access denied"));
     }
@@ -540,13 +534,13 @@ fn check_callback_acl(
 ) -> Result<(), (StatusCode, Json<Value>)> {
     valid_path(FilePath::new(source)).map_err(|_| bad_request("Invalid source path"))?;
     valid_path(FilePath::new(destination)).map_err(|_| bad_request("Invalid destination path"))?;
-    if !acl.find_rule(FilePath::new(source)).check(Access::ReadFile) {
+    if !acl.check(FilePath::new(source), Access::ReadFile) {
         return Err(bad_request("Source read access denied"));
     }
-    if !acl.find_rule(FilePath::new(source)).check(Access::WriteFile) {
+    if !acl.check(FilePath::new(source), Access::WriteFile) {
         return Err(bad_request("Source write access denied"));
     }
-    if !acl.find_rule(FilePath::new(destination)).check(Access::WriteFile) {
+    if !acl.check(FilePath::new(destination), Access::WriteFile) {
         return Err(bad_request("Destination write access denied"));
     }
     Ok(())

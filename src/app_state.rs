@@ -36,28 +36,6 @@ impl AppState {
         .await
         .map_err(io::Error::other)?
     }
-
-    /// Saves a WebDAV credential's ACL and drops its cached connection so the change applies.
-    pub async fn save_app_acl(
-        &self,
-        username: String,
-        connection_id: String,
-        text: String,
-    ) -> io::Result<()> {
-        let app = self.clone();
-        tokio::spawn(async move {
-            let _lifecycle = app.webdav_connection_lifecycle.write().await;
-            app.credentials
-                .write_acl(&username, &connection_id, &text)
-                .await?;
-            app.ssh_connection_pool
-                .close(&username, &ssh_connection_id(&connection_id))
-                .await;
-            Ok(())
-        })
-        .await
-        .map_err(io::Error::other)?
-    }
 }
 
 #[derive(Clone)]

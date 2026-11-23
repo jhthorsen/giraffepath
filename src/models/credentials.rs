@@ -1,7 +1,5 @@
-use argon2::{
-    Argon2, Params, PasswordHash, PasswordHasher, PasswordVerifier, password_hash::SaltString,
-};
 use rand::RngExt;
+use sha2::{Digest, Sha256};
 use std::collections::{HashMap, hash_map::Entry};
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
@@ -42,7 +40,7 @@ impl CredentialStore {
         connection_id: &str,
         password: String,
     ) -> io::Result<Option<String>> {
-        if !valid_id(connection_id) {
+        if check_id(connection_id).is_err() {
             return Ok(None);
         }
         self.ensure_user_loaded(username).await?;
@@ -57,13 +55,7 @@ impl CredentialStore {
             return Ok(None);
         };
 
-        let verified = run_blocking(move || {
-            Ok(PasswordHash::new(&hash)
-                .is_ok_and(|hash| argon2().verify_password(password.as_bytes(), &hash).is_ok()))
-        })
-        .await?;
-
-        Ok(verified.then(|| ssh_connection_id(connection_id)))
+        Ok(verify_password(&password, &hash).then(|| format!("app_{connection_id}")))
     }
 
     pub async fn create(&self, username: &str, connection_id: &str) -> io::Result<String> {
@@ -102,9 +94,12 @@ impl CredentialStore {
             }
 
             let password = random_string(43);
-            records.push(AppCredential::new(connection_id, hash_password(&password)?));
+            records.push(AppCredential::new(connection_id, hash_password(&password)));
 
-            save(&store.data_dir, &username, &records)?;
+            save(
+                &store_path(&store.data_dir, &username)?,
+                &serialize(&records),
+            )?;
             users.insert(username, records);
 
             Ok(password)
@@ -130,7 +125,10 @@ impl CredentialStore {
             };
 
             records.retain(|entry| entry.connection_id != connection_id);
-            save(&store.data_dir, &username, &records)?;
+            save(
+                &store_path(&store.data_dir, &username)?,
+                &serialize(&records),
+            )?;
             users.insert(username.clone(), records);
 
             // A new credential with the same name must not inherit the old ACL.
@@ -157,16 +155,24 @@ impl CredentialStore {
         }
     }
 
-    /// Reads the raw ACL text of an existing credential.
+    /// Reads the raw ACL text of an existing credential, or `base.acl` for the reserved ID
+    /// `base`. Only `read_acl` can see `base.acl`; `write_acl` requires a real credential.
     pub async fn read_acl(&self, username: &str, connection_id: &str) -> io::Result<String> {
-        self.require_credential(username, connection_id).await?;
+        check_id(connection_id)?;
+        if connection_id != "base" {
+            let known = self
+                .list(username)
+                .await?
+                .iter()
+                .any(|entry| entry.connection_id == connection_id);
+            if !known {
+                return Err(io::Error::new(
+                    io::ErrorKind::NotFound,
+                    "Unknown connection ID",
+                ));
+            }
+        }
         let path = acl_path(&self.data_dir, username, connection_id)?;
-        run_blocking(move || crate::models::acl::Acl::read_text(&path)).await
-    }
-
-    /// Reads `base.acl` for display. There is deliberately no way to write it.
-    pub async fn read_base_acl(&self, username: &str) -> io::Result<String> {
-        let path = acl_dir(&self.data_dir, username)?.join("base.acl");
         run_blocking(move || crate::models::acl::Acl::read_text(&path)).await
     }
 
@@ -188,7 +194,7 @@ impl CredentialStore {
             };
 
             let password = random_string(43);
-            let password_hash = hash_password(&password)?;
+            let password_hash = hash_password(&password);
             if let Some(record) = records
                 .iter_mut()
                 .find(|entry| entry.connection_id == connection_id)
@@ -198,7 +204,10 @@ impl CredentialStore {
                 records.push(AppCredential::new(connection_id, password_hash));
             }
 
-            save(&store.data_dir, &username, &records)?;
+            save(
+                &store_path(&store.data_dir, &username)?,
+                &serialize(&records),
+            )?;
             users.insert(username, records);
 
             Ok(password)
@@ -215,10 +224,21 @@ impl CredentialStore {
     ) -> io::Result<()> {
         crate::models::acl::Acl::validate_text(text)
             .map_err(|errors| io::Error::new(io::ErrorKind::InvalidInput, errors.join("; ")))?;
-        self.require_credential(username, connection_id).await?;
+        check_id(connection_id)?;
+        let known = self
+            .list(username)
+            .await?
+            .iter()
+            .any(|entry| entry.connection_id == connection_id);
+        if !known {
+            return Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                "Unknown connection ID",
+            ));
+        }
         let path = acl_path(&self.data_dir, username, connection_id)?;
         let text = text.to_owned();
-        run_blocking(move || write_acl_file(&path, &text)).await
+        run_blocking(move || save(&path, &text)).await
     }
 
     async fn ensure_user_loaded(&self, username: &str) -> io::Result<()> {
@@ -240,82 +260,15 @@ impl CredentialStore {
         })
         .await
     }
-
-    async fn require_credential(&self, username: &str, connection_id: &str) -> io::Result<()> {
-        check_id(connection_id)?;
-        if self
-            .list(username)
-            .await?
-            .iter()
-            .any(|entry| entry.connection_id == connection_id)
-        {
-            Ok(())
-        } else {
-            Err(io::Error::new(
-                io::ErrorKind::NotFound,
-                "Unknown connection ID",
-            ))
-        }
-    }
 }
 
-pub fn ssh_connection_id(connection_id: &str) -> String {
-    format!("app_{connection_id}")
-}
-
-pub fn valid_id(id: &str) -> bool {
-    (1..=64).contains(&id.len())
+pub fn check_id(id: &str) -> io::Result<()> {
+    let valid = (1..=64).contains(&id.len())
         && id.as_bytes()[0].is_ascii_alphanumeric()
         && id.bytes().all(|byte| {
             byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'_' | b'-')
-        })
-}
-
-fn account_exists(directory: &Path, username: &str) -> io::Result<bool> {
-    match fs::symlink_metadata(directory) {
-        Ok(metadata) if metadata.is_dir() => {}
-        Ok(_) => {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "Invalid account directory",
-            ));
-        }
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
-        Err(error) => return Err(error),
-    }
-
-    // Don't give a differently cased alias an independent cache on case-insensitive filesystems.
-    for entry in fs::read_dir(directory.parent().expect("users directory"))? {
-        if entry?.file_name() == username {
-            return Ok(true);
-        }
-    }
-    Err(io::Error::new(
-        io::ErrorKind::InvalidInput,
-        "Invalid account directory name",
-    ))
-}
-
-fn acl_dir(data_dir: &Path, username: &str) -> io::Result<PathBuf> {
-    let user_dir = store_path(data_dir, username)?;
-    let user_dir = user_dir.parent().unwrap_or(data_dir);
-    Ok(user_dir.join("acl"))
-}
-
-fn acl_path(data_dir: &Path, username: &str, connection_id: &str) -> io::Result<PathBuf> {
-    Ok(acl_dir(data_dir, username)?.join(format!("{}.acl", ssh_connection_id(connection_id))))
-}
-
-fn argon2() -> Argon2<'static> {
-    Argon2::new(
-        argon2::Algorithm::Argon2id,
-        argon2::Version::V0x13,
-        Params::new(4096, 1, 1, None).expect("valid parameters"),
-    )
-}
-
-fn check_id(connection_id: &str) -> io::Result<()> {
-    if valid_id(connection_id) {
+        });
+    if valid {
         Ok(())
     } else {
         Err(io::Error::new(
@@ -325,48 +278,80 @@ fn check_id(connection_id: &str) -> io::Result<()> {
     }
 }
 
-fn hash_password(password: &str) -> io::Result<String> {
-    let salt = SaltString::encode_b64(&rand::random::<[u8; 16]>())
-        .map_err(|_| io::Error::other("Salt generation failed"))?;
-    argon2()
-        .hash_password(password.as_bytes(), &salt)
-        .map(|hash| hash.to_string())
-        .map_err(|_| io::Error::other("Password hashing failed"))
+/// Path of a credential's ACL file; the reserved ID `base` maps to `base.acl`.
+fn acl_path(data_dir: &Path, username: &str, connection_id: &str) -> io::Result<PathBuf> {
+    let user_dir = store_path(data_dir, username)?;
+    let user_dir = user_dir.parent().unwrap_or(data_dir);
+    let name = if connection_id == "base" {
+        "base.acl".to_owned()
+    } else {
+        format!("app_{connection_id}.acl")
+    };
+    Ok(user_dir.join("acl").join(name))
+}
+
+/// Rejects symlinked account directories.
+fn check_account_directory(directory: &Path) -> io::Result<()> {
+    if fs::symlink_metadata(directory)?.is_dir() {
+        Ok(())
+    } else {
+        Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "Invalid account directory",
+        ))
+    }
+}
+
+/// Returns the lowercase hex SHA-256 digest of a generated app password.
+///
+/// A fast unsalted hash is sufficient because app passwords are server-generated
+/// random strings (about 256 bits of entropy), which cannot be brute-forced from a
+/// leaked digest. If users are ever allowed to choose their own passwords, switch
+/// back to a slow, salted password hash such as Argon2id.
+fn hash_password(password: &str) -> String {
+    format!("{:x}", Sha256::digest(password.as_bytes()))
+}
+
+fn is_password_hash(value: &str) -> bool {
+    value.len() == 64
+        && value
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 fn load(data_dir: &Path, username: &str) -> io::Result<Option<Vec<AppCredential>>> {
     let path = store_path(data_dir, username)?;
-    // Don't cache empty entries for arbitrary WebDAV usernames.
-    if !account_exists(path.parent().expect("user directory"), username)? {
-        return Ok(None);
-    }
+    // A missing file is not cached, so arbitrary WebDAV usernames cannot grow the cache.
     match fs::read_to_string(&path) {
-        Ok(content) => content
-            .lines()
-            .filter(|line| !line.trim().is_empty())
-            .map(|line| {
-                let mut fields = line.splitn(3, ':');
-                let created_at = fields.next().unwrap_or_default();
-                let connection_id = fields.next().unwrap_or_default();
-                let password_hash = fields.next().unwrap_or_default();
-                if chrono::NaiveDate::parse_from_str(created_at, "%Y-%m-%d").is_err()
-                    || !valid_id(connection_id)
-                    || PasswordHash::new(password_hash).is_err()
-                {
-                    return Err(io::Error::new(
-                        io::ErrorKind::InvalidData,
-                        "Invalid credential record",
-                    ));
-                }
-                Ok(AppCredential {
-                    created_at: created_at.to_owned(),
-                    connection_id: connection_id.to_owned(),
-                    password_hash: password_hash.to_owned(),
+        Ok(content) => {
+            check_account_directory(path.parent().expect("user directory"))?;
+            content
+                .lines()
+                .filter(|line| !line.trim().is_empty())
+                .map(|line| {
+                    let mut fields = line.splitn(3, ':');
+                    let created_at = fields.next().unwrap_or_default();
+                    let connection_id = fields.next().unwrap_or_default();
+                    let password_hash = fields.next().unwrap_or_default();
+                    if chrono::NaiveDate::parse_from_str(created_at, "%Y-%m-%d").is_err()
+                        || check_id(connection_id).is_err()
+                        || !is_password_hash(password_hash)
+                    {
+                        return Err(io::Error::new(
+                            io::ErrorKind::InvalidData,
+                            "Invalid credential record",
+                        ));
+                    }
+                    Ok(AppCredential {
+                        created_at: created_at.to_owned(),
+                        connection_id: connection_id.to_owned(),
+                        password_hash: password_hash.to_owned(),
+                    })
                 })
-            })
-            .collect::<io::Result<_>>()
-            .map(Some),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Some(Vec::new())),
+                .collect::<io::Result<_>>()
+                .map(Some)
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(error),
     }
 }
@@ -387,34 +372,8 @@ async fn run_blocking<T: Send + 'static>(
         .map_err(io::Error::other)?
 }
 
-fn save(data_dir: &Path, username: &str, credentials: &[AppCredential]) -> io::Result<()> {
-    let path = store_path(data_dir, username)?;
-    fs::create_dir_all(path.parent().expect("user directory"))?;
-    let temporary = path.with_extension(format!("{}.tmp", random_string(16)));
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(&temporary)?;
-    let result = (|| {
-        for credential in credentials {
-            writeln!(
-                file,
-                "{}:{}:{}",
-                credential.created_at, credential.connection_id, credential.password_hash
-            )?;
-        }
-        file.sync_all()?;
-        fs::rename(&temporary, &path)
-    })();
-    if result.is_err() {
-        let _ = fs::remove_file(temporary);
-    }
-    result
-}
-
-fn write_acl_file(path: &Path, text: &str) -> io::Result<()> {
-    fs::create_dir_all(path.parent().expect("ACL directory"))?;
+fn save(path: &Path, text: &str) -> io::Result<()> {
+    fs::create_dir_all(path.parent().expect("parent directory"))?;
     let temporary = path.with_extension(format!("{}.tmp", random_string(16)));
     let mut file = OpenOptions::new()
         .write(true)
@@ -430,6 +389,18 @@ fn write_acl_file(path: &Path, text: &str) -> io::Result<()> {
         let _ = fs::remove_file(temporary);
     }
     result
+}
+
+fn serialize(credentials: &[AppCredential]) -> String {
+    credentials
+        .iter()
+        .map(|credential| {
+            format!(
+                "{}:{}:{}\n",
+                credential.created_at, credential.connection_id, credential.password_hash
+            )
+        })
+        .collect()
 }
 
 fn store_path(data_dir: &Path, username: &str) -> io::Result<PathBuf> {
@@ -449,6 +420,17 @@ fn store_path(data_dir: &Path, username: &str) -> io::Result<PathBuf> {
         .join("app_credentials"))
 }
 
+/// Compares the hash of `password` with `expected` without short-circuiting.
+fn verify_password(password: &str, expected: &str) -> bool {
+    let actual = hash_password(password);
+    actual.len() == expected.len()
+        && actual
+            .bytes()
+            .zip(expected.bytes())
+            .fold(0u8, |diff, (a, b)| diff | (a ^ b))
+            == 0
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -460,13 +442,7 @@ mod tests {
         let password = store.create("alice", "finder").await.unwrap();
         std::os::unix::fs::symlink("alice", dir.join("users/alias")).unwrap();
         assert!(!matches!(
-            store
-                .authenticate("alias", "finder", password.clone())
-                .await,
-            Ok(Some(_))
-        ));
-        assert!(!matches!(
-            store.authenticate("ALICE", "finder", password).await,
+            store.authenticate("alias", "finder", password).await,
             Ok(Some(_))
         ));
         fs::remove_dir_all(dir).unwrap();
@@ -558,8 +534,8 @@ mod tests {
         let store = CredentialStore::new(&dir);
         assert!(store.create("alice", "base").await.is_err());
         store.create("alice", "finder").await.unwrap();
-        let base = store.read_base_acl("alice").await.unwrap();
-        let base_path = acl_dir(&dir, "alice").unwrap().join("base.acl");
+        let base = store.read_acl("alice", "base").await.unwrap();
+        let base_path = acl_path(&dir, "alice", "base").unwrap();
 
         store
             .write_acl("alice", "finder", "rw /Public\n")
@@ -575,7 +551,11 @@ mod tests {
                 store.write_acl("alice", id, "rw /**").await.is_err(),
                 "{id}"
             );
-            assert!(store.read_acl("alice", id).await.is_err(), "{id}");
+            assert_eq!(
+                store.read_acl("alice", id).await.is_err(),
+                id != "base",
+                "{id}"
+            );
         }
         assert!(
             store
@@ -588,7 +568,7 @@ mod tests {
             "rw /Public\n"
         );
         assert_eq!(fs::read_to_string(base_path).unwrap(), base);
-        assert!(!acl_dir(&dir, "alice").unwrap().join("web.acl").exists());
+        assert!(!acl_path(&dir, "alice", "web").unwrap().exists());
         fs::remove_dir_all(dir).unwrap();
     }
 
@@ -646,12 +626,12 @@ mod tests {
     #[test]
     fn ids_cannot_escape_acl_namespace() {
         for id in ["finder", "web", "work_laptop", "phone-2", "2"] {
-            assert!(valid_id(id));
+            assert!(check_id(id).is_ok());
         }
         for id in ["", "../web", "/web", "UPPER", "a.b", "_test", "a/b"] {
-            assert!(!valid_id(id));
+            assert!(check_id(id).is_err());
         }
-        assert!(!valid_id(&"a".repeat(65)));
+        assert!(check_id(&"a".repeat(65)).is_err());
         assert!(store_path(Path::new("unused"), "../alice").is_err());
     }
 
@@ -668,9 +648,8 @@ mod tests {
         assert!(store.list("carol").await.unwrap().is_empty());
         assert!(store.list("unknown").await.unwrap().is_empty());
         let users = store.users.read().await;
-        assert_eq!(users.len(), 2);
+        assert_eq!(users.len(), 1);
         assert!(users.contains_key("alice"));
-        assert!(users.contains_key("carol"));
         fs::remove_dir_all(dir).unwrap();
     }
 

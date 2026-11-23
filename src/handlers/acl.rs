@@ -1,9 +1,7 @@
 use crate::helpers::*;
 use crate::models::acl::Acl;
-use crate::models::credentials;
 
 const CSRF_KEY: &str = "account_csrf";
-const CSRF_ERROR: &str = "Invalid account form token. Reload the account page.";
 
 #[derive(Template)]
 #[template(path = "acl/base.html")]
@@ -45,7 +43,7 @@ pub async fn base(
     let username = get_username_from_session(&session, &username, &url).await?;
     let text = app
         .credentials
-        .read_base_acl(&username)
+        .read_acl(&username, "base")
         .await
         .map_err(|_| err(StatusCode::INTERNAL_SERVER_ERROR, "Could not read base ACL"))?;
     let page = BaseAcl {
@@ -54,7 +52,7 @@ pub async fn base(
         text,
         username,
     };
-    Ok(no_store_html(page.render()?))
+    Ok(Html(page.render()?).into_response())
 }
 
 pub async fn edit(
@@ -67,7 +65,7 @@ pub async fn edit(
     let username = get_username_from_session(&session, &username, &url).await?;
     let text = read_acl(&app, &username, &connection_id).await?;
     let page = edit_page(&session, ctx, username, connection_id, text).await?;
-    Ok(no_store_html(page.render()?))
+    Ok(Html(page.render()?).into_response())
 }
 
 pub async fn save(
@@ -79,7 +77,13 @@ pub async fn save(
     QsForm(form): QsForm<AclForm>,
 ) -> HttpResult {
     let username = get_username_from_session(&session, &username, &url).await?;
-    verify_csrf(&session, CSRF_KEY, &form.csrf_token, CSRF_ERROR).await?;
+    verify_csrf(
+        &session,
+        CSRF_KEY,
+        &form.csrf_token,
+        "Invalid account form token. Reload the account page.",
+    )
+    .await?;
     // Unknown IDs get a 404 before anything is validated or written.
     read_acl(&app, &username, &connection_id).await?;
 
@@ -101,7 +105,7 @@ pub async fn save(
             page.message = "ACL saved. It applies to new requests immediately.".to_owned();
         }
     }
-    Ok(no_store_html(page.render()?))
+    Ok(Html(page.render()?).into_response())
 }
 
 async fn edit_page(
@@ -139,13 +143,13 @@ async fn read_acl(
     username: &str,
     connection_id: &str,
 ) -> Result<String, ErrorTemplate> {
-    if !credentials::valid_id(connection_id) {
-        return Err(err(StatusCode::BAD_REQUEST, "Invalid connection ID"));
-    }
     app.credentials
         .read_acl(username, connection_id)
         .await
         .map_err(|error| match error.kind() {
+            std::io::ErrorKind::InvalidInput => {
+                err(StatusCode::BAD_REQUEST, "Invalid connection ID")
+            }
             std::io::ErrorKind::NotFound => err(StatusCode::NOT_FOUND, "Unknown connection ID"),
             _ => err(StatusCode::INTERNAL_SERVER_ERROR, "Could not read ACL"),
         })

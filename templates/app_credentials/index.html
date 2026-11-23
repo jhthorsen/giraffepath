@@ -9,13 +9,14 @@
   <dialog id="created_credential_dialog" aria-labelledby="created_title" on:load="el.showModal()"
     on:close="el.remove()">
     <article>
-      <h3 id="created_title" tabindex="-1" autofocus>Your new app password</h3>
+      <header>
+        <h3 id="created_title" tabindex="-1" autofocus>Your new app password</h3>
+      </header>
       <p>Save this app password now. You won’t be able to view it again.</p>
       <label>WebDAV URL <input readonly value="/{{ username | urlencode }}/webdav/"
           on:load="el.value = location.origin + el.defaultValue"></label>
       <label>WebDAV username <input readonly value="{{ connection_id }}" autocomplete="off"></label>
       <label>App password <input readonly value="{{ password }}" autocomplete="off" spellcheck="false"></label>
-      <p>Edit its <a href="/{{ username | urlencode }}/account/acl/{{ connection_id | urlencode }}">ACL</a>.</p>
       <footer class="actions">
         <form method="dialog">
           <button type="submit">Close</button>
@@ -24,13 +25,13 @@
     </article>
   </dialog>
   {% endif %}
-  <table class="browser-page-files credentials-table" aria-labelledby="saved_credentials_title">
+  <table class="credentials-table" aria-labelledby="saved_credentials_title">
     <thead>
       <tr>
         <th scope="col">Username</th>
-        <th scope="col" class="credential-action">ACL</th>
-        <th scope="col" class="credential-action">Delete</th>
-        <th scope="col" class="credential-action">Regenerate</th>
+        <th scope="col" class="credential-action align-center"><abbr data-tooltip="Access Control List">ACL</abbr></th>
+        <th scope="col" class="credential-action align-center"><abbr data-tooltip="Delete">D</abbr></th>
+        <th scope="col" class="credential-action align-center"><abbr data-tooltip="Regenerate">R</abbr></th>
         <th scope="col" class="credential-created">Created</th>
       </tr>
     </thead>
@@ -75,25 +76,27 @@
     </tbody>
     <tfoot>
       <tr>
-        <td colspan="5">
+        <td class="credential-name">
+          <label>
+            <span class="offscreen">Connection ID</span>
+            <input form="create_credential_form" type="text" name="connection_id" required
+              pattern="[a-z0-9][a-z0-9_\-]{0,63}" maxlength="64" autocomplete="off" autocapitalize="none"
+              spellcheck="false" placeholder="e.g. macbook_finder"
+              title="1–64 lowercase letters, digits, underscores or hyphens; start with a letter or digit." on:load
+              on:input="
+              const value = el.value.replace(/[A-Z]/g, char => char.toLowerCase()).replaceAll(' ', '_')
+              if (value !== el.value) {
+                const { selectionStart, selectionEnd, selectionDirection } = el
+                el.value = value
+                el.setSelectionRange(selectionStart, selectionEnd, selectionDirection)
+              }">
+          </label>
+        </td>
+        <td colspan="4">
           <form id="create_credential_form" action="/{{ username | urlencode }}/account/credentials" method="post"
             data-history="none">
             <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-            <label class="offscreen" for="connection_id">Connection ID</label>
-            <div class="credential-create-controls">
-              <input type="text" id="connection_id" name="connection_id" required pattern="[a-z0-9][a-z0-9_\-]{0,63}"
-                maxlength="64" autocomplete="off" autocapitalize="none" spellcheck="false"
-                placeholder="e.g. macbook_finder" aria-describedby="connection_id_help" on:load on:input="
-                  const value = el.value.replace(/[A-Z]/g, char => char.toLowerCase()).replaceAll(' ', '_')
-                  if (value !== el.value) {
-                    const { selectionStart, selectionEnd, selectionDirection } = el
-                    el.value = value
-                    el.setSelectionRange(selectionStart, selectionEnd, selectionDirection)
-                  }">
-              <input type="submit" value="Create credential">
-            </div>
-            <small id="connection_id_help">1–64 lowercase letters, digits, underscores or hyphens; start with a letter
-              or digit.</small>
+            <button type="submit">Create credential</button>
           </form>
         </td>
       </tr>

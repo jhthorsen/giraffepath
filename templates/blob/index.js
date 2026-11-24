@@ -1,8 +1,9 @@
 /**
+ * @param {Element} _el
  * @param {KeyboardEvent} evt
  * @returns {void}
  */
-function handleBlobPageEscape(evt) {
+function handleBlobPageEscape(_el, evt) {
   const target = /** @type {Element} */ (evt.target)
   if (target.matches('button, audio, video') && !target.closest('.media-wrapper label')) return
   /** @type {HTMLInputElement|null} */

@@ -104,60 +104,61 @@ function abortBrowserRename($tr) {
 }
 
 /**
- * @param {KeyboardEvent} evt
  * @param {HTMLButtonElement} el
+ * @param {KeyboardEvent} evt
  * @returns {void}
  */
-function browserActionCopy(evt, el) {
+function browserActionCopy(el, evt) {
   evt.preventDefault()
   el.click()
 }
 /**
- * @param {KeyboardEvent} evt
  * @param {HTMLButtonElement} el
+ * @param {KeyboardEvent} evt
  * @returns {void}
  */
-function browserActionMove(evt, el) {
+function browserActionMove(el, evt) {
   evt.preventDefault()
   el.click()
 }
 /**
- * @param {KeyboardEvent} evt
  * @param {HTMLButtonElement} el
+ * @param {KeyboardEvent} evt
  * @returns {void}
  */
-function browserActionPaste(evt, el) {
+function browserActionPaste(el, evt) {
   evt.preventDefault()
   el.click()
 }
 /**
- * @param {KeyboardEvent} evt
  * @param {HTMLButtonElement} el
+ * @param {KeyboardEvent} evt
  * @returns {void}
  */
-function browserActionTrash(evt, el) {
+function browserActionTrash(el, evt) {
   evt.preventDefault()
   el.click()
 }
 
 /**
+ * @param {Element} _el
  * @param {KeyboardEvent} evt
  * @returns {void}
  */
-function browserClearSelection(evt) {
+function browserClearSelection(_el, evt) {
   evt.preventDefault()
   $('tbody input[type="checkbox"][name="id[]"]', (i) => i.checked = false)
   renderBrowserForms()
 }
 
 /**
- * @param {KeyboardEvent} evt
  * @param {Element} _el
+ * @param {KeyboardEvent} evt
  * @param {BrowserContext} _ctx
  * @param {number} [direction=1] Row traversal direction.
  * @returns {void}
  */
-function browserFocusNext(evt, _el, _ctx, direction = 1) {
+function browserFocusNext(_el, evt, _ctx, direction = 1) {
   const rows = $('tbody tr[data-rel-path]', (i) => i)
   const row = /** @type {Element} */ (evt.target).closest('tr[data-rel-path]')
   if (!rows.length) return
@@ -173,50 +174,53 @@ function browserFocusNext(evt, _el, _ctx, direction = 1) {
 }
 
 /**
- * @param {KeyboardEvent} evt
  * @param {Element} el
+ * @param {KeyboardEvent} evt
  * @param {BrowserContext} ctx
  * @returns {void}
  */
-function browserFocusPrevious(evt, el, ctx) {
-  browserFocusNext(evt, el, ctx, -1)
+function browserFocusPrevious(el, evt, ctx) {
+  browserFocusNext(el, evt, ctx, -1)
 }
 
 /**
+ * @param {Element} _el
  * @param {KeyboardEvent} evt
  * @returns {Array<void>|null} Click results when a file row is focused.
  */
-function browserOpen(evt) {
+function browserOpen(_el, evt) {
   const row = /** @type {Element} */ (evt.target).closest('tr[data-rel-path]')
   return row && [evt.preventDefault(), $(row, 'td.name a')?.click()]
 }
 
 /**
- * @param {KeyboardEvent} evt
  * @param {HTMLButtonElement} el
+ * @param {KeyboardEvent} evt
  * @returns {void}
  */
-function browserRename(evt, el) {
+function browserRename(el, evt) {
   if (document.activeElement.closest('tr[data-rel-path]') !== el.closest('tr[data-rel-path]')) return
   evt.preventDefault()
   el.click()
 }
 
 /**
+ * @param {Element} _el
  * @param {KeyboardEvent} evt
  * @returns {void}
  */
-function browserSelectAll(evt) {
+function browserSelectAll(_el, evt) {
   evt.preventDefault()
   $('tbody input[type="checkbox"][name="id[]"]:not(:disabled)', (i) => i.checked = true)
   renderBrowserForms()
 }
 
 /**
+ * @param {Element} _el
  * @param {KeyboardEvent} evt
  * @returns {void}
  */
-function browserToggleBookmark(evt) {
+function browserToggleBookmark(_el, evt) {
   const row = /** @type {Element} */ (evt.target).closest('tr[data-rel-path]')
   const button = row && $(row, 'td.action-bookmark button')
   if (!button) return
@@ -225,10 +229,11 @@ function browserToggleBookmark(evt) {
 }
 
 /**
+ * @param {Element} _el
  * @param {KeyboardEvent} evt
  * @returns {void}
  */
-function browserToggleSelection(evt) {
+function browserToggleSelection(_el, evt) {
   const row = /** @type {Element} */ (evt.target).closest('tr[data-rel-path]')
   /** @type {HTMLInputElement|null} */
   const checkbox = row && $(row, 'input[type="checkbox"][name="id[]"]')

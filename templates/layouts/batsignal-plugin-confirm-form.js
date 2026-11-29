@@ -7,12 +7,11 @@
    */
   init(el, ctx) {
     if (el.tagName !== 'FORM' || !el.hasAttribute('data-confirm')) return
-
     ctx.listen(el, 'submit', (evt) => {
       const selector = el.dataset.confirmCount
       const count = selector ? document.querySelectorAll(selector).length : 0
-      const message = el.dataset.confirm.replaceAll('{count}', count)
-      if (!window.confirm(message)) evt.preventDefault()
+      const message = (el.dataset.confirm ?? '').replaceAll('{count}', count.toString())
+      if (message.length && !window.confirm(message)) evt.preventDefault()
     })
   },
 })

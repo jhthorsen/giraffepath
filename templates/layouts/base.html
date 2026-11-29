@@ -48,6 +48,10 @@
   </script>
 
   {% if ctx.csr == false %}
+  <script nonce="{{ ctx.nonce }}">
+    {% include "layouts/navigation-guard.js" %}
+  </script>
+
   <script nonce="{{ ctx.nonce }}" src="/static/batsignal@8bec830.js"></script>
   {% endif %}
   {% block extra_scripts %}{% endblock %}

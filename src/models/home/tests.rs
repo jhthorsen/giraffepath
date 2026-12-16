@@ -1,0 +1,412 @@
+use super::*;
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+
+/// A temporary root with the home directory of `alice`.
+struct Fixture {
+    dir: PathBuf,
+    homes: Homes,
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.dir);
+    }
+}
+
+impl Fixture {
+    fn new(base_acl: &str) -> Self {
+        let dir =
+            std::env::temp_dir().join(format!("giraffepath-home-{:016x}", rand::random::<u64>()));
+        let root_dir = dir.join("homes");
+        let data_dir = root_dir.join("alice").join(USER_DATA_DIR);
+        fs::create_dir_all(data_dir.join("acl")).unwrap();
+        fs::write(data_dir.join("acl/base.acl"), base_acl).unwrap();
+        fs::write(data_dir.join("secret"), "session").unwrap();
+        let homes = Homes::new(&root_dir, &root_dir.join("alice/.local/share/giraffepath"));
+        Self { dir, homes }
+    }
+
+    fn path(&self, rel_path: &str) -> PathBuf {
+        self.homes.root.join("alice").join(rel_path)
+    }
+
+    fn web(&self) -> UserHome {
+        self.homes.open("alice", "web").unwrap()
+    }
+}
+
+#[tokio::test]
+async fn acl_limits_what_a_connection_can_do() {
+    let fixture = Fixture::new("r /Public\n");
+    fs::create_dir_all(fixture.path("Public")).unwrap();
+    fs::write(fixture.path("Public/a.txt"), "a").unwrap();
+    fs::write(fixture.path("private.txt"), "p").unwrap();
+    let home = fixture.web();
+
+    assert_eq!(home.read_dir(Path::new("Public")).await.unwrap().len(), 1);
+    assert!(
+        home.read_small_file(Path::new("private.txt"), 10)
+            .await
+            .is_err()
+    );
+    assert!(
+        home.read_small_file(Path::new("Public/../private.txt"), 10)
+            .await
+            .is_err()
+    );
+    assert!(
+        home.write_file(Path::new("Public/b.txt"), b"b".to_vec())
+            .await
+            .is_err()
+    );
+    assert!(home.send_to_trash(Path::new("Public/a.txt")).await.is_err());
+    assert!(!fixture.path("Public/b.txt").exists());
+}
+
+async fn collect(mut chunks: ChunkReceiver) -> Vec<u8> {
+    let mut content = Vec::new();
+    while let Some(chunk) = chunks.recv().await {
+        content.extend(chunk.unwrap());
+    }
+    content
+}
+
+#[tokio::test]
+async fn copies_keep_symlinks_and_never_overwrite() {
+    let fixture = Fixture::new("rw /**\n");
+    fs::create_dir_all(fixture.path("dir/sub")).unwrap();
+    fs::write(fixture.path("dir/sub/file.txt"), "file").unwrap();
+    std::os::unix::fs::symlink("sub/file.txt", fixture.path("dir/link")).unwrap();
+    let home = fixture.web();
+
+    let copy = home.copy_to(Path::new("dir"), Path::new("")).await.unwrap();
+    assert_eq!(copy.rel_path, "dir copy");
+    assert_eq!(
+        fs::read_to_string(fixture.path("dir copy/sub/file.txt")).unwrap(),
+        "file"
+    );
+    assert_eq!(
+        fs::read_link(fixture.path("dir copy/link")).unwrap(),
+        Path::new("sub/file.txt")
+    );
+
+    let copy = home.copy_to(Path::new("dir"), Path::new("")).await.unwrap();
+    assert_eq!(copy.rel_path, "dir copy 2");
+    assert!(
+        home.copy_to(Path::new("dir"), Path::new("dir"))
+            .await
+            .is_err()
+    );
+}
+
+#[tokio::test]
+async fn data_dir_is_unreachable_even_with_full_access() {
+    let fixture = Fixture::new("rw /**\n");
+    std::os::unix::fs::symlink(fixture.path(".config/giraffepath"), fixture.path("link")).unwrap();
+    let home = fixture.web();
+
+    for rel_path in [".config/giraffepath", "link", "link/users"] {
+        assert!(
+            home.read_dir(Path::new(rel_path)).await.is_err(),
+            "{rel_path}"
+        );
+        assert!(
+            !home.can_access(Path::new(rel_path), Access::ReadDir),
+            "{rel_path}"
+        );
+    }
+    for rel_path in [".config/giraffepath/secret", "link/secret"] {
+        assert!(
+            home.read_small_file(Path::new(rel_path), 100)
+                .await
+                .is_err(),
+            "{rel_path}"
+        );
+        assert!(
+            home.read_file_stream(Path::new(rel_path), 0, None)
+                .await
+                .is_err(),
+            "{rel_path}"
+        );
+        assert!(
+            home.write_file(Path::new(rel_path), b"x".to_vec())
+                .await
+                .is_err(),
+            "{rel_path}"
+        );
+        assert!(
+            home.send_to_trash(Path::new(rel_path)).await.is_err(),
+            "{rel_path}"
+        );
+    }
+    assert!(home.make_dir(Path::new("link/new"), 0o700).await.is_err());
+
+    // Containing directories stay browsable but cannot be moved, copied, trashed or archived.
+    assert!(home.read_dir(Path::new(".config")).await.is_ok());
+    assert!(
+        home.move_to(Path::new(".config"), Path::new("moved"))
+            .await
+            .is_err()
+    );
+    assert!(
+        home.copy_to(Path::new(".config"), Path::new(""))
+            .await
+            .is_err()
+    );
+    assert!(home.send_to_trash(Path::new(".config")).await.is_err());
+    assert!(
+        home.create_directory_zip_stream(Path::new(".config"))
+            .await
+            .is_err()
+    );
+
+    assert_eq!(
+        fs::read_to_string(fixture.path(".config/giraffepath/secret")).unwrap(),
+        "session"
+    );
+    assert!(!fixture.path("moved").exists());
+    assert!(!fixture.path(".config copy").exists());
+}
+
+#[tokio::test]
+async fn directory_archives_are_zip_files() {
+    if std::process::Command::new("zip")
+        .arg("-v")
+        .output()
+        .is_err()
+    {
+        eprintln!("Skipping test: zip is not installed");
+        return;
+    }
+    let fixture = Fixture::new("rw /**\n");
+    fs::create_dir_all(fixture.path("My files")).unwrap();
+    fs::write(fixture.path("My files/a b.txt"), "content").unwrap();
+    let home = fixture.web();
+
+    let (entry, chunks) = home
+        .create_directory_zip_stream(Path::new("My files"))
+        .await
+        .unwrap();
+    assert!(entry.is_dir);
+    assert!(collect(chunks).await.starts_with(b"PK"));
+}
+
+#[tokio::test]
+async fn downloads_stream_the_requested_range() {
+    let fixture = Fixture::new("rw /**\n");
+    fs::write(fixture.path("file.txt"), "0123456789").unwrap();
+    let home = fixture.web();
+
+    let (entry, chunks) = home
+        .read_file_stream(Path::new("file.txt"), 2, Some(5))
+        .await
+        .unwrap();
+    assert_eq!(entry.size, 10);
+    assert_eq!(collect(chunks).await, b"234");
+    let (_, chunks) = home
+        .read_file_stream(Path::new("file.txt"), 8, None)
+        .await
+        .unwrap();
+    assert_eq!(collect(chunks).await, b"89");
+    assert!(home.read_file_stream(Path::new(""), 0, None).await.is_err());
+}
+
+#[tokio::test]
+async fn moves_refuse_to_replace_and_update_bookmarks() {
+    let fixture = Fixture::new("rw /**\n");
+    fs::create_dir_all(fixture.path("docs")).unwrap();
+    fs::write(fixture.path("a.txt"), "a").unwrap();
+    fs::write(fixture.path("b.txt"), "b").unwrap();
+    let home = fixture.web();
+    home.modify_bookmarks(Path::new("docs"), true)
+        .await
+        .unwrap();
+
+    assert!(
+        home.move_to(Path::new("a.txt"), Path::new("b.txt"))
+            .await
+            .is_err()
+    );
+    assert_eq!(fs::read_to_string(fixture.path("b.txt")).unwrap(), "b");
+
+    let moved = home
+        .move_to(Path::new("a.txt"), Path::new("docs"))
+        .await
+        .unwrap();
+    assert_eq!(moved.rel_path, "docs/a.txt");
+    home.move_to(Path::new("docs"), Path::new("archive"))
+        .await
+        .unwrap();
+    assert_eq!(
+        home.read_bookmarks().await.unwrap(),
+        vec!["archive".to_string()]
+    );
+}
+
+#[tokio::test]
+async fn serves_owned_directories_under_root() {
+    let fixture = Fixture::new("rw /**\n");
+    fs::write(fixture.path("../not-a-dir"), "").unwrap();
+    std::os::unix::fs::symlink(fixture.path(""), fixture.path("../jan")).unwrap();
+
+    assert!(fixture.homes.serves("alice") && fixture.homes.serves("jan"));
+    for username in ["bob", "not-a-dir", "..", "."] {
+        assert!(!fixture.homes.serves(username), "{username}");
+    }
+    let bob = fixture.homes.open("bob", "web");
+    assert!(matches!(bob, Err(Error::NotFound(_))));
+    assert!(
+        user_data_dir(&fixture.homes.root, "jan")
+            .unwrap()
+            .starts_with(fixture.path(""))
+    );
+}
+
+#[tokio::test]
+async fn sessions_are_unreachable_even_with_full_access() {
+    let fixture = Fixture::new("rw /**\n");
+    let data_dir = fixture.path(".local/share/giraffepath");
+    fs::create_dir_all(&data_dir).unwrap();
+    fs::write(data_dir.join("session"), "secret").unwrap();
+    std::os::unix::fs::symlink(&data_dir, fixture.path("link")).unwrap();
+    let home = fixture.web();
+
+    for dir in [".local/share/giraffepath", "link"] {
+        let file = Path::new(dir).join("session");
+        assert!(home.read_dir(Path::new(dir)).await.is_err(), "{dir}");
+        assert!(home.read_small_file(&file, 100).await.is_err(), "{dir}");
+        assert!(home.write_file(&file, b"x".to_vec()).await.is_err());
+        assert!(home.send_to_trash(&file).await.is_err(), "{dir}");
+    }
+    let moved = home.move_to(Path::new(".local"), Path::new("moved")).await;
+    assert!(moved.is_err());
+}
+
+#[tokio::test]
+async fn trashed_files_can_be_restored_or_deleted() {
+    let fixture = Fixture::new("rw /**\n");
+    fs::create_dir_all(fixture.path("dir")).unwrap();
+    fs::write(fixture.path("dir/a.txt"), "a").unwrap();
+    fs::write(fixture.path("b.txt"), "b").unwrap();
+    let home = fixture.web();
+
+    let trashed = home.send_to_trash(Path::new("dir/a.txt")).await.unwrap();
+    home.send_to_trash(Path::new("b.txt")).await.unwrap();
+    assert!(!fixture.path("dir/a.txt").exists());
+    let items = home.read_trash().await.unwrap();
+    assert_eq!(items.len(), 2);
+    assert!(
+        items
+            .iter()
+            .any(|item| item.orig_path == Path::new("dir/a.txt"))
+    );
+
+    home.restore_from_trash(&trashed.id).await.unwrap();
+    assert_eq!(fs::read_to_string(fixture.path("dir/a.txt")).unwrap(), "a");
+    home.delete_from_trash("b.txt").await.unwrap();
+    assert!(home.read_trash().await.unwrap().is_empty());
+    assert!(home.delete_from_trash("../dir").await.is_err());
+}
+
+async fn upload(
+    home: &UserHome,
+    rel_path: &str,
+    chunks: Vec<UploadChunk>,
+    policy: UploadPolicy,
+) -> Result<UploadOutcome> {
+    let (sender, receiver) = mpsc::channel(chunks.len().max(1));
+    for chunk in chunks {
+        sender.send(chunk).await.unwrap();
+    }
+    drop(sender);
+    home.write_file_stream(Path::new(rel_path), receiver, policy)
+        .await
+}
+
+#[tokio::test]
+async fn uploads_follow_the_conflict_policy_and_clean_up_on_abort() {
+    let fixture = Fixture::new("rw /**\n");
+    fs::write(fixture.path("file.txt"), "old").unwrap();
+    let home = fixture.web();
+    let data = |text: &str| vec![UploadChunk::Data(text.into()), UploadChunk::Complete];
+
+    assert_eq!(
+        upload(&home, "file.txt", data("new"), UploadPolicy::Ask)
+            .await
+            .unwrap(),
+        UploadOutcome::Conflict
+    );
+    assert_eq!(
+        upload(&home, "file.txt", data("new"), UploadPolicy::Skip)
+            .await
+            .unwrap(),
+        UploadOutcome::Skipped
+    );
+    assert_eq!(fs::read_to_string(fixture.path("file.txt")).unwrap(), "old");
+    assert_eq!(
+        upload(&home, "new/dir/file.txt", data("new"), UploadPolicy::Ask)
+            .await
+            .unwrap(),
+        UploadOutcome::Uploaded(PathBuf::from("new/dir/file.txt"))
+    );
+
+    let aborted = vec![UploadChunk::Data("partial".into()), UploadChunk::Abort];
+    assert!(
+        upload(&home, "file.txt", aborted, UploadPolicy::Replace)
+            .await
+            .is_err()
+    );
+    assert!(
+        upload(
+            &home,
+            "file.txt",
+            vec![UploadChunk::Data("x".into())],
+            UploadPolicy::Replace
+        )
+        .await
+        .is_err()
+    );
+    assert_eq!(fs::read_to_string(fixture.path("file.txt")).unwrap(), "old");
+    assert_eq!(
+        fs::read_dir(fixture.path("")).unwrap().count(),
+        3,
+        "temporary files were left behind"
+    );
+}
+
+#[tokio::test]
+async fn writes_replace_files_and_keep_their_permissions() {
+    let fixture = Fixture::new("rw /**\n");
+    fs::write(fixture.path("script.sh"), "old").unwrap();
+    fs::set_permissions(fixture.path("script.sh"), fs::Permissions::from_mode(0o750)).unwrap();
+    let home = fixture.web();
+
+    home.write_file(Path::new("script.sh"), b"new".to_vec())
+        .await
+        .unwrap();
+    home.create_file(Path::new("script.sh"), b"ignored".to_vec())
+        .await
+        .unwrap();
+    home.write_file(Path::new("notes/new.txt"), b"note".to_vec())
+        .await
+        .unwrap();
+
+    assert_eq!(
+        fs::read_to_string(fixture.path("script.sh")).unwrap(),
+        "new"
+    );
+    let mode = fs::metadata(fixture.path("script.sh"))
+        .unwrap()
+        .permissions()
+        .mode();
+    assert_eq!(mode & 0o777, 0o750);
+    let (file, content) = home
+        .read_chunk(Path::new("notes/new.txt"), 1, Some(3))
+        .await
+        .unwrap();
+    assert_eq!(
+        (file.name.as_str(), content.as_slice()),
+        ("new.txt", b"ot".as_slice())
+    );
+}

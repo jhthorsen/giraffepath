@@ -1,3 +1,4 @@
+use crate::models::home;
 use rand::RngExt;
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, hash_map::Entry};
@@ -8,7 +9,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tokio::sync::RwLock;
 
-type UserCredentials = HashMap<String, Vec<AppCredential>>;
+/// Credentials by the resolved path of their file, so symlinked homes share one entry.
+type UserCredentials = HashMap<PathBuf, Vec<AppCredential>>;
 
 #[derive(Clone)]
 pub struct AppCredential {
@@ -29,7 +31,7 @@ impl AppCredential {
 
 #[derive(Clone)]
 pub struct CredentialStore {
-    data_dir: PathBuf,
+    root: PathBuf,
     users: Arc<RwLock<UserCredentials>>,
 }
 
@@ -43,10 +45,10 @@ impl CredentialStore {
         if check_id(connection_id).is_err() {
             return Ok(None);
         }
-        self.ensure_user_loaded(username).await?;
+        let path = self.ensure_user_loaded(username).await?;
 
         #[rustfmt::skip]
-        let Some(hash) = self.users.read().await.get(username).and_then(|records| {
+        let Some(hash) = self.users.read().await.get(&path).and_then(|records| {
             records
                 .iter()
                 .find(|entry| entry.connection_id == connection_id)
@@ -74,10 +76,11 @@ impl CredentialStore {
 
         // Keep the disk write and cache update together even if the request is cancelled.
         run_blocking(move || {
+            let path = store_path(&store.root, &username)?;
             let mut users = store.users.blocking_write();
-            let mut records = match users.entry(username.clone()) {
+            let mut records = match users.entry(path.clone()) {
                 Entry::Occupied(entry) => entry.get().clone(),
-                Entry::Vacant(entry) => match load(&store.data_dir, &username)? {
+                Entry::Vacant(entry) => match load(&path)? {
                     Some(records) => entry.insert(records).clone(),
                     None => Vec::new(),
                 },
@@ -96,11 +99,8 @@ impl CredentialStore {
             let password = random_string(43);
             records.push(AppCredential::new(connection_id, hash_password(&password)));
 
-            save(
-                &store_path(&store.data_dir, &username)?,
-                &serialize(&records),
-            )?;
-            users.insert(username, records);
+            save(&path, &serialize(&records))?;
+            users.insert(path, records);
 
             Ok(password)
         })
@@ -115,24 +115,22 @@ impl CredentialStore {
         let connection_id = connection_id.to_owned();
 
         run_blocking(move || {
+            let path = store_path(&store.root, &username)?;
             let mut users = store.users.blocking_write();
-            let mut records = match users.entry(username.clone()) {
+            let mut records = match users.entry(path.clone()) {
                 Entry::Occupied(entry) => entry.get().clone(),
-                Entry::Vacant(entry) => match load(&store.data_dir, &username)? {
+                Entry::Vacant(entry) => match load(&path)? {
                     Some(records) => entry.insert(records).clone(),
                     None => Vec::new(),
                 },
             };
 
             records.retain(|entry| entry.connection_id != connection_id);
-            save(
-                &store_path(&store.data_dir, &username)?,
-                &serialize(&records),
-            )?;
-            users.insert(username.clone(), records);
+            save(&path, &serialize(&records))?;
+            users.insert(path, records);
 
             // A new credential with the same name must not inherit the old ACL.
-            match fs::remove_file(acl_path(&store.data_dir, &username, &connection_id)?) {
+            match fs::remove_file(acl_path(&store.root, &username, &connection_id)?) {
                 Err(err) if err.kind() != io::ErrorKind::NotFound => return Err(err),
                 _ => {}
             }
@@ -143,14 +141,15 @@ impl CredentialStore {
     }
 
     pub async fn list(&self, username: &str) -> io::Result<Vec<AppCredential>> {
-        self.ensure_user_loaded(username).await?;
+        let path = self.ensure_user_loaded(username).await?;
         let users = self.users.read().await;
-        Ok(users.get(username).cloned().unwrap_or_default())
+        Ok(users.get(&path).cloned().unwrap_or_default())
     }
 
-    pub fn new(data_dir: impl Into<PathBuf>) -> Self {
+    /// Stores credentials and ACLs in the data directory of each home directory in `root`.
+    pub fn new(root: PathBuf) -> Self {
         Self {
-            data_dir: data_dir.into(),
+            root,
             users: Arc::new(RwLock::new(HashMap::new())),
         }
     }
@@ -172,7 +171,7 @@ impl CredentialStore {
                 ));
             }
         }
-        let path = acl_path(&self.data_dir, username, connection_id)?;
+        let path = acl_path(&self.root, username, connection_id)?;
         run_blocking(move || crate::models::acl::Acl::read_text(&path)).await
     }
 
@@ -184,10 +183,11 @@ impl CredentialStore {
         let connection_id = connection_id.to_owned();
 
         run_blocking(move || {
+            let path = store_path(&store.root, &username)?;
             let mut users = store.users.blocking_write();
-            let mut records = match users.entry(username.clone()) {
+            let mut records = match users.entry(path.clone()) {
                 Entry::Occupied(entry) => entry.get().clone(),
-                Entry::Vacant(entry) => match load(&store.data_dir, &username)? {
+                Entry::Vacant(entry) => match load(&path)? {
                     Some(records) => entry.insert(records).clone(),
                     None => Vec::new(),
                 },
@@ -204,11 +204,8 @@ impl CredentialStore {
                 records.push(AppCredential::new(connection_id, password_hash));
             }
 
-            save(
-                &store_path(&store.data_dir, &username)?,
-                &serialize(&records),
-            )?;
-            users.insert(username, records);
+            save(&path, &serialize(&records))?;
+            users.insert(path, records);
 
             Ok(password)
         })
@@ -236,27 +233,30 @@ impl CredentialStore {
                 "Unknown connection ID",
             ));
         }
-        let path = acl_path(&self.data_dir, username, connection_id)?;
+        let path = acl_path(&self.root, username, connection_id)?;
         let text = text.to_owned();
         run_blocking(move || save(&path, &text)).await
     }
 
-    async fn ensure_user_loaded(&self, username: &str) -> io::Result<()> {
-        if self.users.read().await.contains_key(username) {
-            return Ok(());
+    /// Loads the credentials of `username` into the cache and returns their file path.
+    async fn ensure_user_loaded(&self, username: &str) -> io::Result<PathBuf> {
+        let store = self.clone();
+        let username = username.to_owned();
+        let path = run_blocking(move || store_path(&store.root, &username)).await?;
+        if self.users.read().await.contains_key(&path) {
+            return Ok(path);
         }
 
         let store = self.clone();
-        let username = username.to_owned();
         run_blocking(move || {
             let mut users = store.users.blocking_write();
             // Another request may have filled the cache while we waited.
-            if let Entry::Vacant(entry) = users.entry(username)
-                && let Some(records) = load(&store.data_dir, entry.key())?
+            if let Entry::Vacant(entry) = users.entry(path.clone())
+                && let Some(records) = load(&path)?
             {
                 entry.insert(records);
             }
-            Ok(())
+            Ok(path)
         })
         .await
     }
@@ -279,27 +279,13 @@ pub fn check_id(id: &str) -> io::Result<()> {
 }
 
 /// Path of a credential's ACL file; the reserved ID `base` maps to `base.acl`.
-fn acl_path(data_dir: &Path, username: &str, connection_id: &str) -> io::Result<PathBuf> {
-    let user_dir = store_path(data_dir, username)?;
-    let user_dir = user_dir.parent().unwrap_or(data_dir);
+fn acl_path(root: &Path, username: &str, connection_id: &str) -> io::Result<PathBuf> {
     let name = if connection_id == "base" {
         "base.acl".to_owned()
     } else {
         format!("app_{connection_id}.acl")
     };
-    Ok(user_dir.join("acl").join(name))
-}
-
-/// Rejects symlinked account directories.
-fn check_account_directory(directory: &Path) -> io::Result<()> {
-    if fs::symlink_metadata(directory)?.is_dir() {
-        Ok(())
-    } else {
-        Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "Invalid account directory",
-        ))
-    }
+    Ok(user_data_dir(root, username)?.join("acl").join(name))
 }
 
 /// Returns the lowercase hex SHA-256 digest of a generated app password.
@@ -319,38 +305,34 @@ fn is_password_hash(value: &str) -> bool {
             .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
 }
 
-fn load(data_dir: &Path, username: &str) -> io::Result<Option<Vec<AppCredential>>> {
-    let path = store_path(data_dir, username)?;
+fn load(path: &Path) -> io::Result<Option<Vec<AppCredential>>> {
     // A missing file is not cached, so arbitrary WebDAV usernames cannot grow the cache.
-    match fs::read_to_string(&path) {
-        Ok(content) => {
-            check_account_directory(path.parent().expect("user directory"))?;
-            content
-                .lines()
-                .filter(|line| !line.trim().is_empty())
-                .map(|line| {
-                    let mut fields = line.splitn(3, ':');
-                    let created_at = fields.next().unwrap_or_default();
-                    let connection_id = fields.next().unwrap_or_default();
-                    let password_hash = fields.next().unwrap_or_default();
-                    if chrono::NaiveDate::parse_from_str(created_at, "%Y-%m-%d").is_err()
-                        || check_id(connection_id).is_err()
-                        || !is_password_hash(password_hash)
-                    {
-                        return Err(io::Error::new(
-                            io::ErrorKind::InvalidData,
-                            "Invalid credential record",
-                        ));
-                    }
-                    Ok(AppCredential {
-                        created_at: created_at.to_owned(),
-                        connection_id: connection_id.to_owned(),
-                        password_hash: password_hash.to_owned(),
-                    })
+    match fs::read_to_string(path) {
+        Ok(content) => content
+            .lines()
+            .filter(|line| !line.trim().is_empty())
+            .map(|line| {
+                let mut fields = line.splitn(3, ':');
+                let created_at = fields.next().unwrap_or_default();
+                let connection_id = fields.next().unwrap_or_default();
+                let password_hash = fields.next().unwrap_or_default();
+                if chrono::NaiveDate::parse_from_str(created_at, "%Y-%m-%d").is_err()
+                    || check_id(connection_id).is_err()
+                    || !is_password_hash(password_hash)
+                {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "Invalid credential record",
+                    ));
+                }
+                Ok(AppCredential {
+                    created_at: created_at.to_owned(),
+                    connection_id: connection_id.to_owned(),
+                    password_hash: password_hash.to_owned(),
                 })
-                .collect::<io::Result<_>>()
-                .map(Some)
-        }
+            })
+            .collect::<io::Result<_>>()
+            .map(Some),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(error),
     }
@@ -403,21 +385,14 @@ fn serialize(credentials: &[AppCredential]) -> String {
         .collect()
 }
 
-fn store_path(data_dir: &Path, username: &str) -> io::Result<PathBuf> {
-    if username.is_empty()
-        || username == "."
-        || username == ".."
-        || username.contains(['/', '\\', '\0'])
-    {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "Invalid account",
-        ));
-    }
-    Ok(data_dir
-        .join("users")
-        .join(username)
-        .join("app_credentials"))
+fn store_path(root: &Path, username: &str) -> io::Result<PathBuf> {
+    Ok(user_data_dir(root, username)?.join("app_credentials"))
+}
+
+/// The data directory of a served user; other users are invalid accounts.
+fn user_data_dir(root: &Path, username: &str) -> io::Result<PathBuf> {
+    home::user_data_dir(root, username)
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "Invalid account"))
 }
 
 /// Compares the hash of `password` with `expected` without short-circuiting.
@@ -434,24 +409,36 @@ fn verify_password(password: &str, expected: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::models::home::USER_DATA_DIR;
 
     #[tokio::test]
-    async fn aliases_cannot_load_another_accounts_credentials() {
+    async fn aliases_share_credentials_and_revocation() {
         let dir = temp_dir();
-        let store = CredentialStore::new(&dir);
+        let store = new_store(&dir);
         let password = store.create("alice", "finder").await.unwrap();
-        std::os::unix::fs::symlink("alice", dir.join("users/alias")).unwrap();
-        assert!(!matches!(
-            store.authenticate("alias", "finder", password).await,
-            Ok(Some(_))
-        ));
+        std::os::unix::fs::symlink("alice", dir.join("homes/alias")).unwrap();
+        assert!(
+            store
+                .authenticate("alias", "finder", password.clone())
+                .await
+                .unwrap()
+                .is_some()
+        );
+        store.delete("alice", "finder").await.unwrap();
+        assert!(
+            store
+                .authenticate("alias", "finder", password)
+                .await
+                .unwrap()
+                .is_none()
+        );
         fs::remove_dir_all(dir).unwrap();
     }
 
     #[tokio::test]
     async fn concurrent_creates_are_both_persisted() {
         let dir = temp_dir();
-        let store = CredentialStore::new(&dir);
+        let store = new_store(&dir);
         let clone = store.clone();
         let (first, second) = tokio::join!(
             store.create("alice", "finder"),
@@ -459,7 +446,7 @@ mod tests {
         );
         first.unwrap();
         second.unwrap();
-        let reopened = CredentialStore::new(&dir);
+        let reopened = new_store(&dir);
         assert_eq!(reopened.list("alice").await.unwrap().len(), 2);
         fs::remove_dir_all(dir).unwrap();
     }
@@ -467,7 +454,7 @@ mod tests {
     #[tokio::test]
     async fn credentials_are_independent_hashed_and_revocable() {
         let dir = temp_dir();
-        let store = CredentialStore::new(&dir);
+        let store = new_store(&dir);
         let first = store.create("alice", "finder").await.unwrap();
         let second = store.create("alice", "phone").await.unwrap();
         assert_eq!(
@@ -496,9 +483,10 @@ mod tests {
             store.create("alice", "finder").await.unwrap_err().kind(),
             io::ErrorKind::AlreadyExists
         );
-        let stored = fs::read_to_string(store_path(&dir, "alice").unwrap()).unwrap();
+        let stored =
+            fs::read_to_string(store_path(&new_store(&dir).root, "alice").unwrap()).unwrap();
         assert!(!stored.contains(&first) && !stored.contains(&second));
-        let reopened = CredentialStore::new(&dir);
+        let reopened = new_store(&dir);
         assert!(
             reopened
                 .authenticate("alice", "finder", first.clone())
@@ -522,7 +510,7 @@ mod tests {
                 .is_some()
         );
         assert_eq!(
-            CredentialStore::new(&dir).list("alice").await.unwrap()[0].connection_id,
+            new_store(&dir).list("alice").await.unwrap()[0].connection_id,
             "phone"
         );
         fs::remove_dir_all(dir).unwrap();
@@ -531,11 +519,11 @@ mod tests {
     #[tokio::test]
     async fn acl_editing_only_touches_existing_app_acls() {
         let dir = temp_dir();
-        let store = CredentialStore::new(&dir);
+        let store = new_store(&dir);
         assert!(store.create("alice", "base").await.is_err());
         store.create("alice", "finder").await.unwrap();
         let base = store.read_acl("alice", "base").await.unwrap();
-        let base_path = acl_path(&dir, "alice", "base").unwrap();
+        let base_path = acl_path(&store.root, "alice", "base").unwrap();
 
         store
             .write_acl("alice", "finder", "rw /Public\n")
@@ -568,18 +556,18 @@ mod tests {
             "rw /Public\n"
         );
         assert_eq!(fs::read_to_string(base_path).unwrap(), base);
-        assert!(!acl_path(&dir, "alice", "web").unwrap().exists());
+        assert!(!acl_path(&store.root, "alice", "web").unwrap().exists());
         fs::remove_dir_all(dir).unwrap();
     }
 
     #[tokio::test]
     async fn deleting_a_credential_removes_its_acl() {
         let dir = temp_dir();
-        let store = CredentialStore::new(&dir);
+        let store = new_store(&dir);
         store.create("alice", "finder").await.unwrap();
         store.create("alice", "phone").await.unwrap();
-        let finder = acl_path(&dir, "alice", "finder").unwrap();
-        let phone = acl_path(&dir, "alice", "phone").unwrap();
+        let finder = acl_path(&store.root, "alice", "finder").unwrap();
+        let phone = acl_path(&store.root, "alice", "phone").unwrap();
         fs::create_dir_all(finder.parent().unwrap()).unwrap();
         fs::write(&finder, "rw /Public").unwrap();
         fs::write(&phone, "rw /Public").unwrap();
@@ -593,11 +581,11 @@ mod tests {
     #[tokio::test]
     async fn deleting_a_missing_credential_succeeds_repeatedly() {
         let dir = temp_dir();
-        let store = CredentialStore::new(&dir);
+        let store = new_store(&dir);
         store.delete("alice", "finder").await.unwrap();
         store.delete("alice", "finder").await.unwrap();
         assert_eq!(
-            fs::read_to_string(store_path(&dir, "alice").unwrap()).unwrap(),
+            fs::read_to_string(store_path(&new_store(&dir).root, "alice").unwrap()).unwrap(),
             ""
         );
         fs::remove_dir_all(dir).unwrap();
@@ -606,9 +594,9 @@ mod tests {
     #[tokio::test]
     async fn failed_write_does_not_publish_changes() {
         let dir = temp_dir();
-        let store = CredentialStore::new(&dir);
+        let store = new_store(&dir);
         let password = store.create("alice", "finder").await.unwrap();
-        let path = store_path(&dir, "alice").unwrap();
+        let path = store_path(&new_store(&dir).root, "alice").unwrap();
         fs::remove_file(&path).unwrap();
         fs::create_dir(&path).unwrap();
         assert!(store.regenerate("alice", "finder").await.is_err());
@@ -638,31 +626,28 @@ mod tests {
     #[tokio::test]
     async fn loads_only_requested_users_and_does_not_cache_unknown_users() {
         let dir = temp_dir();
-        let writer = CredentialStore::new(&dir);
+        let writer = new_store(&dir);
         writer.create("alice", "finder").await.unwrap();
         writer.create("bob", "phone").await.unwrap();
-        fs::create_dir(dir.join("users/carol")).unwrap();
-        let store = CredentialStore::new(&dir);
+        fs::create_dir_all(dir.join("homes/carol").join(USER_DATA_DIR)).unwrap();
+        let store = new_store(&dir);
         assert!(store.users.read().await.is_empty());
         assert_eq!(store.clone().list("alice").await.unwrap().len(), 1);
         assert!(store.list("carol").await.unwrap().is_empty());
-        assert!(store.list("unknown").await.unwrap().is_empty());
+        assert!(store.list("unknown").await.is_err());
         let users = store.users.read().await;
         assert_eq!(users.len(), 1);
-        assert!(users.contains_key("alice"));
+        assert!(users.contains_key(&store_path(&store.root, "alice").unwrap()));
         fs::remove_dir_all(dir).unwrap();
     }
 
     #[tokio::test]
     async fn malformed_records_are_not_cached_or_silently_overwritten() {
         let dir = temp_dir();
-        CredentialStore::new(&dir)
-            .create("alice", "finder")
-            .await
-            .unwrap();
-        let path = store_path(&dir, "alice").unwrap();
+        new_store(&dir).create("alice", "finder").await.unwrap();
+        let path = store_path(&new_store(&dir).root, "alice").unwrap();
         let stored = fs::read_to_string(&path).unwrap();
-        let store = CredentialStore::new(&dir);
+        let store = new_store(&dir);
         for content in [
             "invalid",
             "2026-11-20:finder:invalid-hash",
@@ -684,7 +669,7 @@ mod tests {
     #[tokio::test]
     async fn recreating_a_deleted_credential_requires_the_new_password() {
         let dir = temp_dir();
-        let store = CredentialStore::new(&dir);
+        let store = new_store(&dir);
         let old = store.create("alice", "finder").await.unwrap();
         store.delete("alice", "finder").await.unwrap();
         let new = store.create("alice", "finder").await.unwrap();
@@ -709,10 +694,10 @@ mod tests {
     #[tokio::test]
     async fn regeneration_creates_and_persists_a_missing_credential() {
         let dir = temp_dir();
-        let store = CredentialStore::new(&dir);
+        let store = new_store(&dir);
         let password = store.regenerate("alice", "finder").await.unwrap();
         assert_eq!(
-            CredentialStore::new(&dir)
+            new_store(&dir)
                 .authenticate("alice", "finder", password)
                 .await
                 .unwrap()
@@ -725,7 +710,7 @@ mod tests {
     #[tokio::test]
     async fn regeneration_replaces_only_the_selected_password() {
         let dir = temp_dir();
-        let store = CredentialStore::new(&dir);
+        let store = new_store(&dir);
         let old = store.create("alice", "finder").await.unwrap();
         let other = store.create("alice", "phone").await.unwrap();
         let created_at = store.list("alice").await.unwrap()[0].created_at.clone();
@@ -756,9 +741,18 @@ mod tests {
         let entries = store.list("alice").await.unwrap();
         assert_eq!(entries.len(), 2);
         assert_eq!(entries[0].created_at, created_at);
-        let stored = fs::read_to_string(store_path(&dir, "alice").unwrap()).unwrap();
+        let stored =
+            fs::read_to_string(store_path(&new_store(&dir).root, "alice").unwrap()).unwrap();
         assert!(!stored.contains(&new));
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A store serving the home directories `dir/homes/alice` and `dir/homes/bob`.
+    fn new_store(dir: &Path) -> CredentialStore {
+        for user in ["alice", "bob"] {
+            fs::create_dir_all(dir.join("homes").join(user)).unwrap();
+        }
+        CredentialStore::new(dir.join("homes"))
     }
 
     fn temp_dir() -> PathBuf {

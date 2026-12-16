@@ -47,7 +47,7 @@
         <td class="credential-action">
           <form action="/{{ username | urlencode }}/account/credentials/{{ credential.connection_id }}/delete"
             method="post" data-history="none" on:load
-            data-confirm="Are you sure you want to delete {{ credential.connection_id }}? Clients using this credential will lose access and its SSH connection will close. Files and the ACL profile will not be deleted.">
+            data-confirm="Are you sure you want to delete {{ credential.connection_id }}? Clients using this credential will lose access immediately. Files and the ACL profile will not be deleted.">
             <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
             <input type="hidden" name="connection_id" value="{{ credential.connection_id }}">
             <button type="submit" class="credential-delete" aria-label="Delete {{ credential.connection_id }}"

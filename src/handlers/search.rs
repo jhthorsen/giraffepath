@@ -67,9 +67,9 @@ pub async fn search(
     let results: Vec<SearchResult> = if query.trim().is_empty() {
         Vec::new()
     } else {
-        let ssh = app.ssh_connection_pool.open(&username, "web").await?;
-        bookmarked_paths = ssh.read_bookmarks().await.unwrap_or_default();
-        let index = ssh.read_file_index().await?;
+        let home = app.homes.open(&username, "web")?;
+        bookmarked_paths = home.read_bookmarks().await.unwrap_or_default();
+        let index = home.read_file_index().await?;
         let paths = String::from_utf8_lossy(&index)
             .lines()
             .map(|line| line.trim_end_matches('\r').to_string())
@@ -99,7 +99,7 @@ pub async fn search(
 
         let mut results = Vec::new();
         for (_, path) in matches.into_iter().take(limit) {
-            let Ok(file) = ssh.stat_file(FsPath::new(&path)).await else {
+            let Ok(file) = home.stat_file(FsPath::new(&path)).await else {
                 continue;
             };
             let parent = FsPath::new(&file.rel_path)

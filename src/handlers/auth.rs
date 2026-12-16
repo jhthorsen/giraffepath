@@ -33,16 +33,6 @@ fn is_safe_redirect(path: &str) -> bool {
         && !path.contains('\r')
 }
 
-/// Validate that the username coming from the IdP is safe to use as a local
-/// account name and filesystem path component.
-fn is_valid_username(username: &str) -> bool {
-    !username.is_empty()
-        && username.len() <= 64
-        && username
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '@'))
-}
-
 pub async fn callback(
     Query(query): Query<CallbackQuery>,
     State(state): State<AppState>,
@@ -90,6 +80,13 @@ pub async fn callback(
             "Invalid username from IdP: {:?}",
             user.preferred_username,
         )));
+    }
+    if !state.homes.serves(&user.preferred_username) {
+        tracing::warn!(username = %user.preferred_username, "Rejected sign-in for a user without a served home directory");
+        return Err(err(
+            StatusCode::FORBIDDEN,
+            "This GiraffePath instance does not serve your home directory",
+        ));
     }
 
     let _ = session.insert("email", &user.email).await;

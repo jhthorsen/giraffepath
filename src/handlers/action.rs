@@ -69,34 +69,34 @@ pub async fn action(
         }
     }
 
-    let ssh = app.ssh_connection_pool.open(&username, "web").await?;
+    let home = app.homes.open(&username, "web")?;
     match action {
         ActionFormAction::Copy => {
             for (id, name) in form.id.iter().zip(&form.name) {
-                ssh.copy_to(&PathBuf::from(id), &PathBuf::from(name))
+                home.copy_to(&PathBuf::from(id), &PathBuf::from(name))
                     .await?;
             }
         }
         ActionFormAction::MakeDir => {
             for (_, name) in form.id.iter().zip(&form.name) {
-                ssh.make_dir(&rel_path.join(name), 0o700).await?;
+                home.make_dir(&rel_path.join(name), 0o700).await?;
             }
         }
         ActionFormAction::MoveTo => {
             for (id, name) in form.id.iter().zip(&form.name) {
-                ssh.move_to(&PathBuf::from(id), &PathBuf::from(name))
+                home.move_to(&PathBuf::from(id), &PathBuf::from(name))
                     .await?;
             }
         }
         ActionFormAction::Restore => {
             for (id, _) in form.id.iter().zip(&form.name) {
-                ssh.restore_from_trash(id).await?;
+                home.restore_from_trash(id).await?;
             }
         }
         ActionFormAction::Trash => {
             for id in &form.id {
                 let path = PathBuf::from(id);
-                ssh.send_to_trash(&path).await?;
+                home.send_to_trash(&path).await?;
             }
         }
     };

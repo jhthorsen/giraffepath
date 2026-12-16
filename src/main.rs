@@ -7,8 +7,34 @@ mod request_context;
 
 pub use app_state::AppState;
 use helpers::env_or;
+use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::path::PathBuf;
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
+
+/// Resolves and creates the private data directory, which holds sessions:
+/// `GIRAFFEPATH_DATA_DIR`, or `~/.local/share/giraffepath`.
+fn ensure_data_dir() -> PathBuf {
+    let data_dir = std::env::var_os("GIRAFFEPATH_DATA_DIR")
+        .filter(|dir| !dir.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            std::env::home_dir()
+                .filter(|home| !home.as_os_str().is_empty())
+                .expect("HOME= must be set")
+                .join(".local/share/giraffepath")
+        });
+
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&data_dir)
+        .unwrap_or_else(|err| panic!("Unable to create {}: {err}", data_dir.display()));
+    if std::fs::metadata(&data_dir).is_ok_and(|meta| meta.permissions().mode() & 0o077 != 0) {
+        tracing::warn!(data_dir = %data_dir.display(), "Data directory is accessible by other users; run chmod 700 on it");
+    }
+
+    data_dir
+}
 
 async fn listen(app: axum::Router) -> Result<(), std::io::Error> {
     let host = env_or("HOST", "127.0.0.1");
@@ -20,7 +46,7 @@ async fn listen(app: axum::Router) -> Result<(), std::io::Error> {
         .await
         .expect("To listen to port");
 
-    tracing::info!("Availablle at http://{}", listener.local_addr().unwrap());
+    tracing::info!("Available at http://{}", listener.local_addr().unwrap());
     axum::serve(listener, app).await
 }
 
@@ -39,7 +65,10 @@ async fn main() {
     dotenv::dotenv().ok();
     setup_tracing();
 
-    let data_dir = PathBuf::from(env_or("GIRAFFEPATH_DATA_DIR", "local/giraffepath"));
+    let root_dir = PathBuf::from(env_or("GIRAFFEPATH_ROOT", "/home"));
+    let data_dir = ensure_data_dir();
+    tracing::info!(root = %root_dir.display(), data_dir = %data_dir.display(), "Serving home directories");
+
     let session_store =
         models::tower_sessions_file_store::FileSessionStorage::new(data_dir.join("sessions"));
 
@@ -57,13 +86,13 @@ async fn main() {
         .await
         .unwrap_or_else(|err| panic!("Failed to create OAuth client: {err}"));
 
+    let homes = models::home::Homes::new(&root_dir, &data_dir);
     let state = AppState {
-        ssh_connection_pool: models::ssh::SshConnectionPool::new(data_dir.join("users")),
-        credentials: models::credentials::CredentialStore::new(data_dir),
+        credentials: models::credentials::CredentialStore::new(root_dir),
+        homes,
         oauth_client,
-        userinfo_url,
         office: app_state::Office::from_env(),
-        ssh_connection_lifecycle: Default::default(),
+        userinfo_url,
     };
 
     let routes = handlers::routes(state)

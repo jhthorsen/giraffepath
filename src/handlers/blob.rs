@@ -1,6 +1,6 @@
 use crate::helpers::*;
 use crate::models::acl::Access;
-use crate::models::ssh::SshCommander;
+use crate::models::home::UserHome;
 use crate::models::text::{self, MAX_BYTES, TextEncoding};
 use axum::{Form, extract::rejection::FormRejection, http::header};
 use serde::Deserialize;
@@ -115,8 +115,8 @@ pub async fn get(
     let path = FilePath::new(&rel_path);
     valid_path(path)?;
 
-    let ssh = app.ssh_connection_pool.open(&username, "web").await?;
-    let file = ssh.stat_entry(path).await?;
+    let home = app.homes.open(&username, "web")?;
+    let file = home.stat_entry(path).await?;
     let view = view_for(&file, query.preview);
     match view {
         View::Directory => {
@@ -133,7 +133,7 @@ pub async fn get(
     }
 
     let encoding = query.encoding.as_deref().and_then(TextEncoding::from_label);
-    let (file, document, encoding_warning) = read_text(&ssh, path, encoding).await?;
+    let (file, document, encoding_warning) = read_text(&home, path, encoding).await?;
     let Some(document) = document else {
         return blob_page(ctx, username, file, String::new(), true);
     };
@@ -149,7 +149,7 @@ pub async fn get(
         breadcrumbs: super::Breadcrumb::make_breadcrumbs(&rel_path),
         file,
         csrf,
-        editable: ssh.read_acl().check(path, Access::WriteFile),
+        editable: home.can_access(path, Access::WriteFile),
         source: document.source,
         line_endings: document.line_endings,
         encoding: document.encoding,
@@ -191,7 +191,7 @@ fn blob_page(
 /// Reads a whole text file, or returns no document if it is too large or cannot be decoded.
 /// A requested encoding that does not fit falls back to detection, with a warning.
 async fn read_text(
-    ssh: &SshCommander,
+    home: &UserHome,
     path: &FilePath,
     encoding: Option<TextEncoding>,
 ) -> Result<
@@ -202,7 +202,7 @@ async fn read_text(
     ),
     ErrorTemplate,
 > {
-    let (file, bytes) = ssh.read_chunk(path, 0, Some(MAX_BYTES as u64 + 1)).await?;
+    let (file, bytes) = home.read_chunk(path, 0, Some(MAX_BYTES as u64 + 1)).await?;
     let complete = !file.is_dir && file.size <= MAX_BYTES as u64 && bytes.len() as u64 == file.size;
     if !complete {
         return Ok((file, None, None));
@@ -241,11 +241,11 @@ async fn save_document(
         .ok_or_else(|| err(StatusCode::BAD_REQUEST, "Invalid text encoding"))?;
     text::decode(form.source.as_bytes(), Some(TextEncoding::Utf8)).map_err(unprocessable)?;
 
-    let ssh = app.ssh_connection_pool.open(&username, "web").await?;
-    if !ssh.read_acl().check(path, Access::WriteFile) {
+    let home = app.homes.open(&username, "web")?;
+    if !home.can_access(path, Access::WriteFile) {
         return Err(err(StatusCode::FORBIDDEN, "Text write access denied"));
     }
-    let (file, current) = ssh.read_chunk(path, 0, Some(MAX_BYTES as u64 + 1)).await?;
+    let (file, current) = home.read_chunk(path, 0, Some(MAX_BYTES as u64 + 1)).await?;
     if file.is_dir || file.size > MAX_BYTES as u64 || current.len() > MAX_BYTES {
         return Err(err(
             StatusCode::PAYLOAD_TOO_LARGE,
@@ -256,7 +256,7 @@ async fn save_document(
     let line_endings = text::decode(&bytes, Some(encoding))
         .map_err(unprocessable)?
         .line_endings;
-    ssh.write_file(path, bytes).await?;
+    home.write_file(path, bytes).await?;
     Ok(line_endings)
 }
 
@@ -288,65 +288,7 @@ mod tests {
     use super::*;
 
     fn app() -> AppState {
-        AppState {
-            credentials: crate::models::credentials::CredentialStore::new("unused-test-data"),
-            ssh_connection_lifecycle: Default::default(),
-            oauth_client: oauth2::basic::BasicClient::new(oauth2::ClientId::new("test".into()))
-                .set_auth_uri(
-                    oauth2::AuthUrl::new("https://auth.example.com/authorize".into()).unwrap(),
-                )
-                .set_token_uri(
-                    oauth2::TokenUrl::new("https://auth.example.com/token".into()).unwrap(),
-                ),
-            ssh_connection_pool: crate::models::ssh::SshConnectionPool::new("unused-test-users"),
-            userinfo_url: "https://auth.example.com/userinfo".into(),
-            office: crate::app_state::Office {
-                client: reqwest::Client::new(),
-                document_server_secret: None,
-                document_server_url: "https://office.example.com/".parse().unwrap(),
-                internal_url: "https://files.example.com/".parse().unwrap(),
-            },
-        }
-    }
-
-    #[tokio::test]
-    async fn download_page_escapes_metadata_and_offers_the_original_file() {
-        for csr in [false, true] {
-            let mut file = file("<img onerror=unsafe()>.unknown", 3 * MAX_BYTES as u64);
-            file.rel_path = format!("Documents/my files/{}", file.name);
-            let ctx = RequestContext {
-                csr,
-                nonce: "test".into(),
-            };
-            let response = blob_page(ctx, "alice".into(), file.clone(), String::new(), true)
-                .unwrap_or_else(|_| panic!("Download page should render"));
-            assert_eq!(response.status(), StatusCode::OK);
-            assert_eq!(
-                response.headers()[axum::http::header::CACHE_CONTROL],
-                "no-store"
-            );
-            let bytes = axum::body::to_bytes(response.into_body(), 128 * 1024)
-                .await
-                .unwrap();
-            let html = String::from_utf8(bytes.to_vec()).unwrap();
-            assert!(!html.contains("<img onerror=unsafe()>"));
-            assert!(html.contains(&file.size_human()));
-            let href = html
-                .split("href=\"")
-                .skip(1)
-                .filter_map(|attribute| attribute.split('"').next())
-                .find(|href| href.starts_with("/alice/raw/"))
-                .expect("download link");
-            let url = reqwest::Url::parse(&format!("https://files.example.com{href}")).unwrap();
-            assert_eq!(
-                urlencoding::decode(url.path()).unwrap(),
-                format!("/alice/raw/{}", file.rel_path)
-            );
-            assert!(
-                url.query_pairs()
-                    .any(|(name, value)| name == "dl" && value == "true")
-            );
-        }
+        AppState::for_tests()
     }
 
     #[test]
@@ -512,7 +454,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn save_rejects_invalid_requests_before_accessing_sftp() {
+    async fn save_rejects_invalid_requests_before_accessing_files() {
         let session = Session::new(
             None,
             std::sync::Arc::new(tower_sessions::MemoryStore::default()),

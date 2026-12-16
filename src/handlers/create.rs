@@ -71,9 +71,9 @@ async fn create_request(
     let path = directory_path.join(&filename);
     valid_path(&path)?;
 
-    let ssh = app.ssh_connection_pool.open(&username, "web").await?;
+    let home = app.homes.open(&username, "web")?;
     match form.kind {
-        CreateKind::Folder => ssh.make_dir(&path, 0o700).await?,
+        CreateKind::Folder => home.make_dir(&path, 0o700).await?,
         CreateKind::Text
         | CreateKind::Csv
         | CreateKind::Document
@@ -86,7 +86,7 @@ async fn create_request(
                 CreateKind::Presentation => include_bytes!("../office_templates/blank.pptx"),
                 CreateKind::Folder => unreachable!(),
             };
-            ssh.create_file(&path, content.to_vec()).await?;
+            home.create_file(&path, content.to_vec()).await?;
         }
     }
 

@@ -1,40 +1,41 @@
 use crate::helpers::env_or;
 use crate::models::credentials::CredentialStore;
-use std::{io, sync::Arc};
-use tokio::sync::RwLock;
+use crate::models::home::Homes;
 
 #[derive(Clone)]
 pub struct AppState {
     pub credentials: CredentialStore,
+    /// The home directories served by this instance.
+    pub homes: Homes,
     pub oauth_client: crate::oidc::BasicClient,
-    pub ssh_connection_pool: crate::models::ssh::SshConnectionPool,
-    pub userinfo_url: String,
     pub office: Office,
-    // Keep credential revocation and eviction exclusive with app authentication and SSH pool open.
-    pub ssh_connection_lifecycle: Arc<RwLock<()>>,
+    pub userinfo_url: String,
 }
 
+#[cfg(test)]
 impl AppState {
-    /// Saves a WebDAV credential's ACL and drops its cached connection so the change applies.
-    pub async fn save_app_acl(
-        &self,
-        username: String,
-        connection_id: String,
-        text: String,
-    ) -> io::Result<()> {
-        let app = self.clone();
-        tokio::spawn(async move {
-            let _lifecycle = app.ssh_connection_lifecycle.write().await;
-            app.credentials
-                .write_acl(&username, &connection_id, &text)
-                .await?;
-            app.ssh_connection_pool
-                .close(&username, &format!("app_{connection_id}"))
-                .await;
-            Ok(())
-        })
-        .await
-        .map_err(io::Error::other)?
+    /// An instance for `alice` serving a directory that does not exist.
+    pub fn for_tests() -> Self {
+        let root = std::path::PathBuf::from("unused-test-root");
+        let homes = Homes::new(&root, std::path::Path::new("unused-test-data"));
+        Self {
+            credentials: CredentialStore::new(root),
+            homes,
+            oauth_client: oauth2::basic::BasicClient::new(oauth2::ClientId::new("test".into()))
+                .set_auth_uri(
+                    oauth2::AuthUrl::new("https://auth.example.com/authorize".into()).unwrap(),
+                )
+                .set_token_uri(
+                    oauth2::TokenUrl::new("https://auth.example.com/token".into()).unwrap(),
+                ),
+            office: Office {
+                client: reqwest::Client::new(),
+                document_server_secret: None,
+                document_server_url: "https://office.example.com/".parse().unwrap(),
+                internal_url: "https://files.example.com/".parse().unwrap(),
+            },
+            userinfo_url: "https://auth.example.com/userinfo".into(),
+        }
     }
 }
 

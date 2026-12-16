@@ -24,10 +24,10 @@ pub async fn get(
     let username = get_username_from_session(&session, &username, &url).await?;
     valid_path(PathBuf::from(&rel_path).as_path())?;
 
-    let ssh = app.ssh_connection_pool.open(&username, "web").await?;
-    let target = ssh.download_target(&PathBuf::from(&rel_path)).await?;
+    let home = app.homes.open(&username, "web")?;
+    let target = home.download_target(&PathBuf::from(&rel_path)).await?;
     if target.is_dir {
-        let (directory, chunks) = ssh
+        let (directory, chunks) = home
             .create_directory_zip_stream(&PathBuf::from(&rel_path))
             .await?;
         let body = Body::from_stream(stream::unfold(chunks, |mut chunks| async move {
@@ -65,7 +65,7 @@ pub async fn get(
         }
         return Ok(response);
     }
-    let (file, chunks) = ssh
+    let (file, chunks) = home
         .read_file_stream(&PathBuf::from(&rel_path), start, Some(end))
         .await?;
     if range.is_some() && start >= file.size {

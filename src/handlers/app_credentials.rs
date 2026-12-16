@@ -92,25 +92,10 @@ pub async fn delete(
         "Invalid account form token. Reload the account page.",
     )
     .await?;
-    let task_app = app.clone();
-    let task_username = username.clone();
-    // Do not leave the connection cached if the request is cancelled during revocation.
-    tokio::spawn(async move {
-        let _lifecycle = task_app.ssh_connection_lifecycle.write().await;
-        task_app
-            .credentials
-            .delete(&task_username, &connection_id)
-            .await?;
-        task_app
-            .ssh_connection_pool
-            .close(&task_username, &format!("app_{connection_id}"))
-            .await;
-        Ok::<(), std::io::Error>(())
-    })
-    .await
-    .map_err(std::io::Error::other)
-    .and_then(|result| result)
-    .map_err(|error| credential_error(&error, "Could not delete credential"))?;
+    app.credentials
+        .delete(&username, &connection_id)
+        .await
+        .map_err(|error| credential_error(&error, "Could not delete credential"))?;
     let mut section = CredentialsSection::load(&app, &session, username).await?;
     section.message = "Credential deleted.".to_owned();
     Ok(Html(section.render()?).into_response())

@@ -109,9 +109,8 @@ impl From<models::error::Error> for crate::helpers::ErrorTemplate {
     fn from(err: models::error::Error) -> Self {
         let status = match err {
             models::error::Error::Acl(_) => StatusCode::FORBIDDEN,
-            models::error::Error::Auth(_) => StatusCode::FORBIDDEN,
-            models::error::Error::Io(_) => StatusCode::INTERNAL_SERVER_ERROR,
-            models::error::Error::Ssh(_) => StatusCode::INTERNAL_SERVER_ERROR,
+            models::error::Error::Fs(_) => StatusCode::INTERNAL_SERVER_ERROR,
+            models::error::Error::NotFound(_) => StatusCode::NOT_FOUND,
         };
 
         tracing::error!(friendly = err.to_string(), error = err.to_string());
@@ -223,6 +222,17 @@ pub async fn get_username_from_session(
         return Err(err(StatusCode::BAD_REQUEST, "Invalid user path"));
     }
     Ok(session_username)
+}
+
+/// Whether a username is safe to use as a URL segment and path component. Names starting
+/// with '.' are rejected, which also excludes "." and "..".
+pub fn is_valid_username(username: &str) -> bool {
+    !username.is_empty()
+        && !username.starts_with('.')
+        && username.len() <= 64
+        && username
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '@'))
 }
 
 pub fn valid_path(path: &std::path::Path) -> Result<(), ErrorTemplate> {

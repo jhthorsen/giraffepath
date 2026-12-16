@@ -36,16 +36,16 @@ pub async fn action(
     for id in &form.id {
         valid_trash_id(id)?;
     }
-    let ssh = app.ssh_connection_pool.open(&username, "web").await?;
+    let home = app.homes.open(&username, "web")?;
     match form.operation {
         TrashOperation::Delete => {
             for id in &form.id {
-                ssh.delete_from_trash(id).await?;
+                home.delete_from_trash(id).await?;
             }
         }
         TrashOperation::Restore => {
             for id in &form.id {
-                ssh.restore_from_trash(id).await?;
+                home.restore_from_trash(id).await?;
             }
         }
     }
@@ -60,8 +60,8 @@ pub async fn index(
     url: OriginalUri,
 ) -> HttpResult {
     let username = get_username_from_session(&session, &username, &url).await?;
-    let ssh = app.ssh_connection_pool.open(&username, "web").await?;
-    let mut items = ssh.read_trash().await?;
+    let home = app.homes.open(&username, "web")?;
+    let mut items = home.read_trash().await?;
     items.sort_by(|a, b| {
         b.deletion_date
             .cmp(&a.deletion_date)

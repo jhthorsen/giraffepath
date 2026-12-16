@@ -1,6 +1,6 @@
 use crate::helpers::*;
 use crate::models::error::Error as ModelError;
-use crate::models::ssh::{SshCommander, UploadChunk, UploadOutcome, UploadPolicy};
+use crate::models::home::{UploadChunk, UploadOutcome, UploadPolicy, UserHome};
 use axum::body::Body;
 use axum::http::header;
 use futures_util::StreamExt;
@@ -33,7 +33,7 @@ struct UploadRequest {
 pub(super) enum UploadError {
     TooLarge,
     Body,
-    Ssh(ModelError),
+    Fs(ModelError),
 }
 
 pub async fn check(
@@ -81,19 +81,19 @@ pub(super) fn max_upload_size() -> u64 {
 }
 
 pub(super) async fn stream_upload(
-    ssh: &SshCommander,
+    home: &UserHome,
     target: &FsPath,
     body: Body,
     policy: UploadPolicy,
 ) -> Result<UploadOutcome, UploadError> {
     let (sender, receiver) = mpsc::channel(UPLOAD_CHANNEL_CAPACITY);
-    let mut upload = Box::pin(ssh.write_file_stream(target, receiver, policy));
+    let mut upload = Box::pin(home.write_file_stream(target, receiver, policy));
     let mut body = body.into_data_stream();
     let mut total_bytes = 0u64;
 
     loop {
         tokio::select! {
-            outcome = &mut upload => return outcome.map_err(UploadError::Ssh),
+            outcome = &mut upload => return outcome.map_err(UploadError::Fs),
             chunk = body.next() => match chunk {
                 Some(Ok(chunk)) => {
                     total_bytes = total_bytes.saturating_add(chunk.len() as u64);
@@ -104,7 +104,7 @@ pub(super) async fn stream_upload(
                     }
                     for part in chunk.chunks(UPLOAD_CHUNK_BYTES) {
                         if sender.send(UploadChunk::Data(part.to_vec())).await.is_err() {
-                            return upload.await.map_err(UploadError::Ssh);
+                            return upload.await.map_err(UploadError::Fs);
                         }
                     }
                 }
@@ -115,9 +115,9 @@ pub(super) async fn stream_upload(
                 }
                 None => {
                     if sender.send(UploadChunk::Complete).await.is_err() {
-                        return upload.await.map_err(UploadError::Ssh);
+                        return upload.await.map_err(UploadError::Fs);
                     }
-                    return upload.await.map_err(UploadError::Ssh);
+                    return upload.await.map_err(UploadError::Fs);
                 }
             }
         }
@@ -159,8 +159,8 @@ pub async fn upload_from_root(
 }
 
 async fn check_request(app: AppState, request: UploadRequest) -> HttpResult {
-    let (ssh, target) = prepare_request(app, request).await?;
-    let conflict = ssh.check_upload_conflict(&target).await?;
+    let (home, target) = prepare_request(app, request).await?;
+    let conflict = home.check_upload_conflict(&target).await?;
     let status = if conflict {
         StatusCode::CONFLICT
     } else {
@@ -195,7 +195,7 @@ fn make_request(
 async fn prepare_request(
     app: AppState,
     request: UploadRequest,
-) -> Result<(SshCommander, PathBuf), ErrorTemplate> {
+) -> Result<(UserHome, PathBuf), ErrorTemplate> {
     let username =
         get_username_from_session(&request.session, &request.username, &request.url).await?;
     verify_csrf(
@@ -212,15 +212,15 @@ async fn prepare_request(
     }
     validate_filename(&request.query.name)?;
     let target = directory.join(request.query.name);
-    let ssh = app.ssh_connection_pool.open(&username, "web").await?;
-    Ok((ssh, target))
+    let home = app.homes.open(&username, "web")?;
+    Ok((home, target))
 }
 
 async fn upload_request(app: AppState, request: UploadRequest, body: Body) -> HttpResult {
     let policy = request.query.conflict;
-    let (ssh, target) = prepare_request(app, request).await?;
+    let (home, target) = prepare_request(app, request).await?;
     let outcome =
-        stream_upload(&ssh, &target, body, policy)
+        stream_upload(&home, &target, body, policy)
             .await
             .map_err(|error| match error {
                 UploadError::TooLarge => err(
@@ -228,7 +228,7 @@ async fn upload_request(app: AppState, request: UploadRequest, body: Body) -> Ht
                     "Upload exceeds configured size limit",
                 ),
                 UploadError::Body => err(StatusCode::BAD_REQUEST, "Unable to read upload body"),
-                UploadError::Ssh(error) => error.into(),
+                UploadError::Fs(error) => error.into(),
             })?;
     upload_response(outcome)
 }

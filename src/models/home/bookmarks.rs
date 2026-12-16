@@ -1,60 +1,44 @@
-use super::*;
+use super::ops;
+use crate::ioerr;
+use crate::models::Error;
+use std::path::{Path, PathBuf};
 
-pub(in crate::models) fn modify_bookmarks(
-    sftp: &Sftp,
-    home: &Path,
-    rel_path: &Path,
-    add: bool,
-) -> Result<()> {
-    if rel_path.is_absolute()
-        || rel_path.components().any(|part| {
-            matches!(
-                part,
-                std::path::Component::ParentDir
-                    | std::path::Component::RootDir
-                    | std::path::Component::Prefix(_)
-            )
-        })
-    {
-        return Err(Error::Ssh("Invalid bookmark path".into()));
-    }
+type Result<T> = std::result::Result<T, Error>;
 
-    let existing = read_bookmarks_content(sftp, home)?;
+const BOOKMARKS_FILE: &str = ".config/gtk-3.0/bookmarks";
+
+pub(super) fn modify_bookmarks(home: &Path, rel_path: &Path, add: bool) -> Result<()> {
+    let existing = read_bookmarks_content(home)?;
     let updated = modify_bookmarks_content(&existing, home, &rel_path.to_string_lossy(), add)
-        .ok_or_else(|| Error::Ssh("Invalid GTK bookmarks file encoding".into()))?;
+        .ok_or_else(|| Error::Fs("Invalid GTK bookmarks file encoding".into()))?;
     if updated != existing {
-        super::write_file(sftp, home, Path::new(".config/gtk-3.0/bookmarks"), &updated)?;
+        ops::write_file(home, Path::new(BOOKMARKS_FILE), &updated)?;
     }
     Ok(())
 }
 
-pub(in crate::models) fn read_bookmarks(sftp: &Sftp, home: &Path) -> Result<Vec<String>> {
-    parse_bookmarks(&read_bookmarks_content(sftp, home)?, home)
+pub(super) fn read_bookmarks(home: &Path) -> Result<Vec<String>> {
+    parse_bookmarks(&read_bookmarks_content(home)?, home)
 }
 
-pub(in crate::models) fn rewrite_bookmarks_for_move(
-    sftp: &Sftp,
-    home: &Path,
-    from: &Path,
-    to: &Path,
-) -> Result<()> {
-    let existing = read_bookmarks_content(sftp, home)?;
+pub(super) fn rewrite_bookmarks_for_move(home: &Path, from: &Path, to: &Path) -> Result<()> {
+    let existing = read_bookmarks_content(home)?;
     let updated = rewrite_bookmarks_content(
         &existing,
         home,
         &from.to_string_lossy(),
         &to.to_string_lossy(),
     )
-    .ok_or_else(|| Error::Ssh("Invalid GTK bookmarks file encoding".into()))?;
+    .ok_or_else(|| Error::Fs("Invalid GTK bookmarks file encoding".into()))?;
     if updated != existing {
-        super::write_file(sftp, home, Path::new(".config/gtk-3.0/bookmarks"), &updated)?;
+        ops::write_file(home, Path::new(BOOKMARKS_FILE), &updated)?;
     }
     Ok(())
 }
 
 fn parse_bookmarks(content: &[u8], home: &Path) -> Result<Vec<String>> {
     let Some(text) = std::str::from_utf8(content).ok() else {
-        return Err(Error::Io(("bookmarks".into(), "Not valid UTF-8".into())));
+        return Err(Error::Fs("Bookmark path is not valid UTF-8".into()));
     };
 
     Ok(text
@@ -174,35 +158,13 @@ fn bookmark_uri(home: &Path, rel_path: &str) -> String {
     format!("file:///{}", encoded_path.trim_start_matches('/'))
 }
 
-fn read_bookmarks_content(sftp: &Sftp, home: &Path) -> Result<Vec<u8>> {
-    let path = home.join(".config/gtk-3.0/bookmarks");
-    match sftp.stat(&path) {
-        Ok(_) => {}
-        Err(err)
-            if matches!(
-                err.code(),
-                ssh2::ErrorCode::SFTP(2) | ssh2::ErrorCode::SFTP(10)
-            ) =>
-        {
-            return Ok(vec![]);
-        }
-        Err(err) => {
-            return Err(Error::Io((
-                path.to_string_lossy().into_owned(),
-                format!("stat bookmarks file: {err}"),
-            )));
-        }
+fn read_bookmarks_content(home: &Path) -> Result<Vec<u8>> {
+    let path = home.join(BOOKMARKS_FILE);
+    match std::fs::read(&path) {
+        Ok(content) => Ok(content),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(vec![]),
+        Err(err) => Err(ioerr!(path, format!("read bookmarks file: {err}"))),
     }
-    let mut content = Vec::new();
-    sftp.open(&path)
-        .map_err(|err| {
-            Error::Io((
-                path.to_string_lossy().into_owned(),
-                format!("open bookmarks file: {err}"),
-            ))
-        })?
-        .read_to_end(&mut content)?;
-    Ok(content)
 }
 
 #[cfg(test)]
@@ -265,7 +227,7 @@ mod tests {
     }
 
     #[test]
-    fn ignores_bookmarks_that_escape_remote_home() {
+    fn ignores_bookmarks_that_escape_home() {
         let home = Path::new("/home/alice");
         let outside = bookmark_uri(home, "../etc/passwd");
         let bookmarks = parse_bookmarks(outside.as_bytes(), home).unwrap();

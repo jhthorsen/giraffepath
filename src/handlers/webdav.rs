@@ -1,6 +1,6 @@
 use super::upload::{UploadError, stream_upload};
 use crate::helpers::*;
-use crate::models::ssh::{SshCommander, UploadPolicy};
+use crate::models::home::{UploadPolicy, UserHome};
 use axum::body::Body;
 use axum::http::{HeaderMap, Method, StatusCode, header};
 use futures_util::stream;
@@ -70,7 +70,6 @@ async fn authorize_and_serve(
 
     let base_path = format!("/{}/webdav", urlencoding::encode(&username));
     let (basic_username, password) = extract_basic_auth(&headers).unwrap_or_default();
-    let lifecycle = app.ssh_connection_lifecycle.read().await;
     let connection_id = app
         .credentials
         .authenticate(&username, &basic_username, password)
@@ -90,22 +89,20 @@ async fn authorize_and_serve(
             .into_response());
     };
 
-    let ssh = app
-        .ssh_connection_pool
+    let home = app
+        .homes
         .open(&username, &connection_id)
-        .await
-        .map_err(err!("Can't open connection"))?;
-    drop(lifecycle);
+        .map_err(err!("Can't open home directory"))?;
 
     match method.as_str() {
-        "PROPFIND" => respond_to_propfind(&ssh, &headers, &rel_path, &base_path).await,
-        "GET" => respond_to_get(&ssh, &rel_path).await,
-        "HEAD" => respond_to_head(&ssh, &rel_path).await,
-        "COPY" => respond_to_copy(&ssh, &headers, &rel_path, &base_path).await,
-        "DELETE" => respond_to_delete(&ssh, &rel_path).await,
-        "MKCOL" => respond_to_mkcol(&ssh, &rel_path).await,
-        "MOVE" => respond_to_move(&ssh, &headers, &rel_path, &base_path).await,
-        "PUT" => respond_to_put(&ssh, &rel_path, body).await,
+        "PROPFIND" => respond_to_propfind(&home, &headers, &rel_path, &base_path).await,
+        "GET" => respond_to_get(&home, &rel_path).await,
+        "HEAD" => respond_to_head(&home, &rel_path).await,
+        "COPY" => respond_to_copy(&home, &headers, &rel_path, &base_path).await,
+        "DELETE" => respond_to_delete(&home, &rel_path).await,
+        "MKCOL" => respond_to_mkcol(&home, &rel_path).await,
+        "MOVE" => respond_to_move(&home, &headers, &rel_path, &base_path).await,
+        "PUT" => respond_to_put(&home, &rel_path, body).await,
         #[rustfmt::skip]
         method => Ok((StatusCode::METHOD_NOT_ALLOWED, format!("Method {} not allowed", method)).into_response()),
     }
@@ -122,7 +119,7 @@ fn destination(headers: &HeaderMap, base_path: &str) -> Option<String> {
 }
 
 async fn respond_to_copy(
-    ssh: &SshCommander,
+    home: &UserHome,
     headers: &HeaderMap,
     rel_path: &str,
     base_path: &str,
@@ -130,7 +127,7 @@ async fn respond_to_copy(
     let dest =
         destination(headers, base_path).ok_or_else(|| StatusCode::BAD_REQUEST.into_response())?;
     #[rustfmt::skip]
-    let src = ssh.stat(&PathBuf::from(rel_path)).await
+    let src = home.stat(&PathBuf::from(rel_path)).await
         .map_err(|_| StatusCode::NOT_FOUND.into_response())?;
 
     if src.is_dir {
@@ -141,13 +138,13 @@ async fn respond_to_copy(
             .into_response());
     }
 
-    let (_, content) = ssh
+    let (_, content) = home
         .read_chunk(&PathBuf::from(rel_path), 0, None)
         .await
         .map_err(err!("Can't read source file"))?;
 
-    let existed = ssh.stat(&PathBuf::from(&dest)).await.is_ok();
-    ssh.write_file(&PathBuf::from(&dest), content)
+    let existed = home.stat(&PathBuf::from(&dest)).await.is_ok();
+    home.write_file(&PathBuf::from(&dest), content)
         .await
         .map_err(err!("Can't write destination"))?;
 
@@ -160,15 +157,15 @@ async fn respond_to_copy(
     Ok((status, "").into_response())
 }
 
-async fn respond_to_delete(ssh: &SshCommander, rel_path: &str) -> DavResult {
-    ssh.send_to_trash(&PathBuf::from(rel_path))
+async fn respond_to_delete(home: &UserHome, rel_path: &str) -> DavResult {
+    home.send_to_trash(&PathBuf::from(rel_path))
         .await
         .map_err(err!("Can't delete"))?;
     Ok((StatusCode::NO_CONTENT, "").into_response())
 }
 
-async fn respond_to_get(ssh: &SshCommander, rel_path: &str) -> DavResult {
-    let Ok((file, chunks)) = ssh
+async fn respond_to_get(home: &UserHome, rel_path: &str) -> DavResult {
+    let Ok((file, chunks)) = home
         .read_file_stream(&PathBuf::from(rel_path), 0, None)
         .await
     else {
@@ -196,8 +193,8 @@ async fn respond_to_get(ssh: &SshCommander, rel_path: &str) -> DavResult {
     Ok(response)
 }
 
-async fn respond_to_head(ssh: &SshCommander, rel_path: &str) -> DavResult {
-    let Ok(file) = ssh.stat_file(&PathBuf::from(rel_path)).await else {
+async fn respond_to_head(home: &UserHome, rel_path: &str) -> DavResult {
+    let Ok(file) = home.stat_file(&PathBuf::from(rel_path)).await else {
         return Ok((StatusCode::NOT_FOUND, "File not found").into_response());
     };
 
@@ -225,15 +222,15 @@ fn map_download_chunk(
     })
 }
 
-async fn respond_to_mkcol(ssh: &SshCommander, rel_path: &str) -> DavResult {
-    ssh.make_dir(&PathBuf::from(rel_path), 0o755)
+async fn respond_to_mkcol(home: &UserHome, rel_path: &str) -> DavResult {
+    home.make_dir(&PathBuf::from(rel_path), 0o755)
         .await
         .map_err(err!("Can't create directory"))?;
     Ok((StatusCode::CREATED, "").into_response())
 }
 
 async fn respond_to_move(
-    ssh: &SshCommander,
+    home: &UserHome,
     headers: &HeaderMap,
     rel_path: &str,
     base_path: &str,
@@ -246,11 +243,11 @@ async fn respond_to_move(
             .into_response()
     })?;
 
-    let existed = ssh.stat(&PathBuf::from(&dest)).await.is_ok();
+    let existed = home.stat(&PathBuf::from(&dest)).await.is_ok();
 
     // Prefix dest with '/' so move_to resolves it relative to home,
     // not relative to the source directory.
-    ssh.move_to(&PathBuf::from(rel_path), &PathBuf::from(format!("/{dest}")))
+    home.move_to(&PathBuf::from(rel_path), &PathBuf::from(format!("/{dest}")))
         .await
         .map_err(err!("Can't move"))?;
 
@@ -263,7 +260,7 @@ async fn respond_to_move(
 }
 
 async fn respond_to_propfind(
-    ssh: &SshCommander,
+    home: &UserHome,
     headers: &HeaderMap,
     rel_path: &str,
     base_path: &str,
@@ -275,7 +272,7 @@ async fn respond_to_propfind(
         .unwrap_or(1)
         .min(1);
 
-    let entry = ssh
+    let entry = home
         .stat(&PathBuf::from(rel_path))
         .await
         .map_err(|_| (StatusCode::NOT_FOUND, "Not found").into_response())?;
@@ -283,7 +280,7 @@ async fn respond_to_propfind(
     let mut resources = vec![entry.clone()];
 
     if depth >= 1 && entry.is_dir {
-        let mut children = ssh
+        let mut children = home
             .read_dir(&PathBuf::from(rel_path))
             .await
             .map_err(err!("Can't read directory"))?;
@@ -304,9 +301,9 @@ async fn respond_to_propfind(
     Ok((StatusCode::MULTI_STATUS, [(header::CONTENT_TYPE, ct)], body).into_response())
 }
 
-async fn respond_to_put(ssh: &SshCommander, rel_path: &str, body: Body) -> DavResult {
-    let existed = ssh.stat(&PathBuf::from(rel_path)).await.is_ok();
-    stream_upload(ssh, &PathBuf::from(rel_path), body, UploadPolicy::Replace)
+async fn respond_to_put(home: &UserHome, rel_path: &str, body: Body) -> DavResult {
+    let existed = home.stat(&PathBuf::from(rel_path)).await.is_ok();
+    stream_upload(home, &PathBuf::from(rel_path), body, UploadPolicy::Replace)
         .await
         .map_err(|error| match error {
             UploadError::TooLarge => (
@@ -317,7 +314,7 @@ async fn respond_to_put(ssh: &SshCommander, rel_path: &str, body: Body) -> DavRe
             UploadError::Body => {
                 (StatusCode::BAD_REQUEST, "Unable to read upload body").into_response()
             }
-            UploadError::Ssh(error) => {
+            UploadError::Fs(error) => {
                 tracing::error!(friendly = "Can't write file", error = %error);
                 (StatusCode::INTERNAL_SERVER_ERROR, "Can't write file").into_response()
             }

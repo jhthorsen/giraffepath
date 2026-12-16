@@ -130,6 +130,24 @@ impl FileEntry {
         Self::human_size(self.size)
     }
 
+    pub(crate) fn from_path_and_metadata(
+        home: &Path,
+        path: &Path,
+        metadata: &std::fs::Metadata,
+    ) -> Result<Self, Error> {
+        Ok(Self {
+            name: path
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .ok_or_else(|| ioerr!(path, "Unable to get basename"))?,
+            rel_path: calculate_rel_path(home, path)
+                .ok_or(ioerr!(path, "Unable to get relative path"))?,
+            is_dir: metadata.is_dir(),
+            mtime: Some(std::os::unix::fs::MetadataExt::mtime(metadata)),
+            size: metadata.len(),
+        })
+    }
+
     pub(crate) fn human_size(size: u64) -> String {
         const UNITS: &[&str] = &["", "kB", "MB", "GB", "TB"];
         let mut v = size as f64;
@@ -144,24 +162,6 @@ impl FileEntry {
         } else {
             format!("{v:.1} {}", UNITS[i])
         }
-    }
-
-    pub(crate) fn from_path_and_stat(
-        home: &Path,
-        path: &Path,
-        stat: &ssh2::FileStat,
-    ) -> Result<Self, Error> {
-        Ok(Self {
-            name: path
-                .file_name()
-                .map(|n| n.to_string_lossy().to_string())
-                .ok_or_else(|| ioerr!(path, "Unable to get basename"))?,
-            rel_path: calculate_rel_path(home, path)
-                .ok_or(ioerr!(path, "Unable to get relative path"))?,
-            is_dir: stat.is_dir(),
-            mtime: stat.mtime.map(|t| t as i64),
-            size: stat.size.unwrap_or(0),
-        })
     }
 }
 

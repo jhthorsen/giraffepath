@@ -164,7 +164,7 @@ pub struct TokenQuery {
     token: String,
 }
 
-/// Handles signed ONLYOFFICE status notifications and saves edited documents over SFTP.
+/// Handles signed ONLYOFFICE status notifications and saves edited documents to the home directory.
 ///
 /// Statuses 1 and 4 need no save; statuses 2 and 6 download and persist the document.
 /// Verifies the callback capability, server JWT, download origin, ACLs and size limit
@@ -252,13 +252,11 @@ pub async fn callback(
     }
 
     #[rustfmt::skip]
-    let ssh = app.ssh_connection_pool.open(&grant.sub, "web").await
+    let home = app.homes.open(&grant.sub, "web")
         .map_err(|err| bad_request(&err.to_string()))?;
 
     // Re-check both source and destination ACLs, including converted sibling files.
-    let acl = ssh.read_acl();
-
-    check_callback_acl(&acl, &grant.path, &save_path)?;
+    check_callback_acl(home.acl(), &grant.path, &save_path)?;
 
     #[rustfmt::skip]
     let mut response = app.office.client.get(url).send().await
@@ -291,9 +289,9 @@ pub async fn callback(
         bytes.extend_from_slice(&chunk);
     }
 
-    ssh.write_file(FilePath::new(&save_path), bytes)
+    home.write_file(FilePath::new(&save_path), bytes)
         .await
-        .map_err(|_| bad_request("SFTP save failed"))?;
+        .map_err(|_| bad_request("Save failed"))?;
 
     Ok(Json(json!({"error": 0})).into_response())
 }
@@ -323,8 +321,8 @@ pub async fn editor(
     let username = get_username_from_session(&session, &username, &url).await?;
     valid_path(FilePath::new(&path))?;
 
-    let ssh = app.ssh_connection_pool.open(&username, "web").await?;
-    let file = ssh.stat_file(FilePath::new(&path)).await?;
+    let home = app.homes.open(&username, "web")?;
+    let file = home.stat_file(FilePath::new(&path)).await?;
 
     #[rustfmt::skip]
     let Some((kind, _, can_edit)) = file.extension().and_then(|extension| {
@@ -340,7 +338,7 @@ pub async fn editor(
         ));
     }
 
-    let acl = ssh.read_acl();
+    let acl = home.acl();
     let editable = *can_edit && acl.check(FilePath::new(&file.rel_path), Access::WriteFile);
 
     let key = document_key(&username, &file);
@@ -454,15 +452,12 @@ pub async fn file(State(app): State<AppState>, Query(query): Query<TokenQuery>) 
         .ok_or_else(|| err(StatusCode::UNAUTHORIZED, "Invalid office file token"))?;
     valid_path(FilePath::new(&grant.path))?;
 
-    let ssh = app.ssh_connection_pool.open(&grant.sub, "web").await?;
-    if !ssh
-        .read_acl()
-        .check(FilePath::new(&grant.path), Access::ReadFile)
-    {
+    let home = app.homes.open(&grant.sub, "web")?;
+    if !home.can_access(FilePath::new(&grant.path), Access::ReadFile) {
         return Err(err(StatusCode::FORBIDDEN, "Read access denied"));
     }
 
-    let metadata = ssh.stat_file(FilePath::new(&grant.path)).await?;
+    let metadata = home.stat_file(FilePath::new(&grant.path)).await?;
     if metadata.is_dir || metadata.size > MAX_DOCUMENT_SIZE {
         return Err(err(
             StatusCode::PAYLOAD_TOO_LARGE,
@@ -470,7 +465,7 @@ pub async fn file(State(app): State<AppState>, Query(query): Query<TokenQuery>) 
         ));
     }
 
-    let (metadata, chunks) = ssh
+    let (metadata, chunks) = home
         .read_file_stream(FilePath::new(&grant.path), 0, None)
         .await?;
     if metadata.is_dir || metadata.size > MAX_DOCUMENT_SIZE {
@@ -628,18 +623,8 @@ mod tests {
         )
         .unwrap();
         let app = AppState {
-            credentials: crate::models::credentials::CredentialStore::new("unused-test-data"),
             office,
-            ssh_connection_pool: crate::models::ssh::SshConnectionPool::new("unused-test-users"),
-            oauth_client: oauth2::basic::BasicClient::new(oauth2::ClientId::new("test".into()))
-                .set_auth_uri(
-                    oauth2::AuthUrl::new("https://auth.example.com/authorize".into()).unwrap(),
-                )
-                .set_token_uri(
-                    oauth2::TokenUrl::new("https://auth.example.com/token".into()).unwrap(),
-                ),
-            userinfo_url: "https://auth.example.com/userinfo".into(),
-            ssh_connection_lifecycle: Default::default(),
+            ..AppState::for_tests()
         };
         (app, token)
     }
@@ -919,7 +904,7 @@ mod tests {
 
     /// Checks that missing JWT configuration rejects signing, validation and storage requests.
     #[tokio::test]
-    async fn missing_jwt_rejects_office_requests_without_accessing_sftp() {
+    async fn missing_jwt_rejects_office_requests_without_accessing_files() {
         let (mut app, token) = callback_app();
         app.office.document_server_secret = None;
         assert!(grant(&app.office, &token, Purpose::Callback).is_none());

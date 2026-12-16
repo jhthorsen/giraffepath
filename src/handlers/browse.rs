@@ -34,10 +34,10 @@ pub async fn browse(
         valid_path(PathBuf::from(&rel_dir).as_path())?;
     }
 
-    let ssh = app.ssh_connection_pool.open(&username, "web").await?;
-    let bookmarks = ssh.read_bookmarks().await.unwrap_or_default();
+    let home = app.homes.open(&username, "web")?;
+    let bookmarks = home.read_bookmarks().await.unwrap_or_default();
     let bookmarked_paths = bookmarks;
-    let mut files = ssh.read_dir(&PathBuf::from(&rel_dir)).await?;
+    let mut files = home.read_dir(&PathBuf::from(&rel_dir)).await?;
     files.sort_by(|a, b| (b.is_dir, a.name.to_lowercase()).cmp(&(a.is_dir, b.name.to_lowercase())));
 
     let files: Vec<_> = files
@@ -47,7 +47,8 @@ pub async fn browse(
     let denied_directories = files
         .iter()
         .filter(|file| {
-            file.is_dir && !ssh.can_access(PathBuf::from(&file.rel_path).as_path(), Access::ReadDir)
+            file.is_dir
+                && !home.can_access(PathBuf::from(&file.rel_path).as_path(), Access::ReadDir)
         })
         .map(|file| file.rel_path.clone())
         .collect();

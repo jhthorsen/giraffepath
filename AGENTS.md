@@ -2,7 +2,7 @@
 
 ## Project overview
 
-- GiraffePath is a Rust 2024 web application providing a file browser and WebDAV server over SSH/SFTP, with OIDC authentication.
+- GiraffePath is a Rust 2024 web application providing a file browser and WebDAV server for home directories owned by the Unix user it runs as, with OIDC authentication. A process serves `$GIRAFFEPATH_ROOT/<username>` for every directory there owned by the process user.
 - Rust source lives in `src/`, HTML templates in `templates/`, and static assets in `static/`.
 - This project is not in production. Backward compatibility is not a concern; change APIs, data formats, routes, and configuration freely without migrations or compatibility shims.
 - Commit directly to the `main` branch when asked; do not create a feature branch first. Never push `main` (or any branch) without explicit permission.
@@ -12,12 +12,13 @@
 - Build with `cargo build --edition 2024` and run tests with `cargo test --edition 2024`.
 - After Rust changes, run `cargo fmt --edition 2024` and `cargo clippy --all-targets --edition 2024`.
 - The application loads `.env` files. Set `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, `OIDC_DISCOVERY_URL`, and `OIDC_REDIRECT_URL` to run it.
-- `HOST` defaults to `127.0.0.1`, `PORT` defaults to `3000`, and `GIRAFFEPATH_DATA_DIR` defaults to `local/giraffepath`.
+- `HOST` defaults to `127.0.0.1`, `PORT` defaults to `3000`, `GIRAFFEPATH_DATA_DIR` (sessions) defaults to `~/.local/share/giraffepath`, and `GIRAFFEPATH_ROOT` defaults to `/home`. Each served user's credentials and ACLs live in `$GIRAFFEPATH_ROOT/<username>/.config/giraffepath`.
 
-## SFTP model boundaries
+## Home model boundaries
 
-- Keep remote filesystem operations in `src/models/sftp.rs`.
-- Keep the resolved remote home directory internal to the SFTP model. Do not expose it through `SshCommander` or use a guessed home path.
+- Keep filesystem operations on served home directories in `src/models/home/`. Handlers call `app.homes.open(username, connection_id)` with a username from the path that was verified against the session, WebDAV credentials or office grant, then go through `UserHome`, which applies ACLs and protected-path checks before calling `ops.rs` or `streams.rs`.
+- Keep the resolved home directory internal to the home model. Do not expose it through `UserHome` or build absolute paths in handlers.
+- The data directory (sessions) and each served user's `.config/giraffepath` (credentials, ACLs) must stay unreachable through the browser and WebDAV, including through symlinks.
 
 ## Testing conventions
 

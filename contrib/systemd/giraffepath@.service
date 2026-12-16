@@ -1,0 +1,50 @@
+# Runs one GiraffePath instance per user, as that user, serving their home directory:
+#
+#   systemctl enable --now giraffepath@alice
+#
+# /etc/giraffepath/giraffepath.env holds settings shared by all instances (OIDC_*, ...).
+# /etc/giraffepath/<user>.env holds per-instance settings, at least PORT= and
+# OIDC_REDIRECT_URL=. Make both readable only by root; systemd reads them before
+# switching to the user.
+#
+# The instance runs as the user, so it serves /home/<user> (GIRAFFEPATH_ROOT=/home), the
+# only home directory that user owns, and only accepts sign-ins from the same OIDC user.
+
+[Unit]
+Description=GiraffePath file browser for %i
+Documentation=https://github.com/jhthorsen/giraffepath
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=exec
+User=%i
+EnvironmentFile=/etc/giraffepath/giraffepath.env
+EnvironmentFile=/etc/giraffepath/%i.env
+WorkingDirectory=~
+ExecStart=/usr/local/bin/giraffepath
+Restart=on-failure
+RestartSec=5s
+
+# The user's home directory stays writable; system directories are read-only.
+NoNewPrivileges=yes
+ProtectSystem=full
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target

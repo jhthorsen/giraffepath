@@ -1,0 +1,475 @@
+//! Access to the home directories served by this GiraffePath instance.
+//!
+//! The process runs as the user who owns the files, so the operating system enforces
+//! permissions. On top of that, every request is restricted by the connection's ACL, and
+//! the GiraffePath data directories (sessions, credentials and ACLs) are never reachable.
+
+use super::acl::{Access, Acl};
+use super::{Error, FileEntry, TrashInfo};
+use std::path::{Component, Path, PathBuf};
+use tokio::sync::{Semaphore, mpsc};
+
+mod bookmarks;
+mod ops;
+mod streams;
+
+type Result<T> = std::result::Result<T, Error>;
+
+/// Receives a stream of file or archive chunks.
+pub type ChunkReceiver = mpsc::Receiver<Result<Vec<u8>>>;
+
+const MAX_ARCHIVE_ENTRIES: usize = 10_000;
+const MAX_ARCHIVE_INPUT_SIZE: u64 = 1024 * 1024 * 1024;
+const MAX_INDEX_SIZE: u64 = 64 * 1024 * 1024;
+
+/// Only one directory archive is created at a time.
+static ARCHIVE_LIMITER: Semaphore = Semaphore::const_new(1);
+
+#[derive(Debug)]
+pub enum UploadChunk {
+    Data(Vec<u8>),
+    Complete,
+    Abort,
+}
+
+#[derive(Clone, Copy, Debug, Default, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UploadPolicy {
+    #[default]
+    Ask,
+    Replace,
+    Skip,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum UploadOutcome {
+    Uploaded(PathBuf),
+    Conflict,
+    Skipped,
+}
+
+/// Directory inside each served home with that user's WebDAV credentials and ACLs.
+pub const USER_DATA_DIR: &str = ".config/giraffepath";
+
+/// The directory holding the served homes: `<root>/<username>` for every home directory
+/// owned by the process user.
+#[derive(Clone)]
+pub struct Homes {
+    /// The process data directory, which holds the sessions.
+    data_dir: PathBuf,
+    root: PathBuf,
+}
+
+impl Homes {
+    /// Serves the home directories in `root`. Paths inside `data_dir` and each user's
+    /// `USER_DATA_DIR` are never accessible, even through symlinks, and their ancestors
+    /// cannot be moved or copied.
+    pub fn new(root: &Path, data_dir: &Path) -> Self {
+        Self {
+            data_dir: resolve_existing(data_dir),
+            root: resolve_existing(root),
+        }
+    }
+
+    /// Opens the home directory of `username` with the ACL of `connection_id` ("web" or
+    /// "app_<id>").
+    pub fn open(&self, username: &str, connection_id: &str) -> Result<UserHome> {
+        let home = user_home(self.root.as_path(), username)?;
+        let acl = Acl::read_for_connection(&home.join(USER_DATA_DIR).join("acl"), connection_id)?;
+        Ok(UserHome {
+            acl,
+            app_data_dir: self.data_dir.clone(),
+            home,
+        })
+    }
+
+    /// Whether `<root>/<username>` is a home directory owned by the process user.
+    pub fn serves(&self, username: &str) -> bool {
+        user_home(self.root.as_path(), username).is_ok()
+    }
+}
+
+/// One user's home directory as seen through one connection's ACL.
+#[derive(Clone)]
+pub struct UserHome {
+    acl: Acl,
+    app_data_dir: PathBuf,
+    /// The resolved home directory of the user.
+    home: PathBuf,
+}
+
+impl UserHome {
+    /// The ACL loaded when the home directory was opened, as used by `can_access`.
+    pub fn acl(&self) -> &Acl {
+        &self.acl
+    }
+
+    /// Whether the ACL grants `level` for `rel_path` and the path is not protected.
+    pub fn can_access(&self, rel_path: &Path, level: Access) -> bool {
+        self.acl.check(rel_path, level) && !self.is_protected(rel_path, false)
+    }
+
+    pub async fn check_upload_conflict(&self, rel_path: &Path) -> Result<bool> {
+        let rel_path = clean_path(rel_path);
+        self.check_access(&rel_path, Access::WriteFile)?;
+        self.run(move |home| ops::check_upload_conflict(home, &rel_path))
+            .await
+    }
+
+    pub async fn copy_to(&self, rel_path: &Path, to: &Path) -> Result<FileEntry> {
+        let rel_path = clean_path(rel_path);
+        let to = clean_path(to);
+        self.check_movable(&rel_path)?;
+        self.check_access(&to, Access::Write)?;
+        self.run(move |home| ops::copy_to(home, &rel_path, &to))
+            .await
+    }
+
+    pub async fn create_directory_zip_stream(
+        &self,
+        rel_path: &Path,
+    ) -> Result<(FileEntry, ChunkReceiver)> {
+        let permit = ARCHIVE_LIMITER
+            .acquire()
+            .await
+            .map_err(|_| Error::Fs("Directory archive service is unavailable".into()))?;
+        let rel_path = clean_path(rel_path);
+        self.check_access(&rel_path, Access::ReadDir)?;
+        self.check_archive_contents(&rel_path).await?;
+        streams::create_directory_zip_stream(self.home(), &rel_path, permit).await
+    }
+
+    pub async fn create_file(&self, rel_path: &Path, content: Vec<u8>) -> Result<()> {
+        match self
+            .write_file_stream(rel_path, single_chunk(content).await?, UploadPolicy::Skip)
+            .await?
+        {
+            UploadOutcome::Uploaded(_) | UploadOutcome::Skipped => Ok(()),
+            UploadOutcome::Conflict => unreachable!("Skip policy cannot conflict"),
+        }
+    }
+
+    pub async fn delete_from_trash(&self, id: &str) -> Result<()> {
+        let id = id.to_owned();
+        self.run(move |home| ops::delete_from_trash(home, &id))
+            .await
+    }
+
+    /// Stats a file or directory that may be downloaded.
+    pub async fn download_target(&self, rel_path: &Path) -> Result<FileEntry> {
+        self.stat_entry(rel_path).await
+    }
+
+    pub async fn make_dir(&self, rel_path: &Path, mode: u32) -> Result<()> {
+        let rel_path = clean_path(rel_path);
+        self.check_access(&rel_path, Access::MakeDir)?;
+        self.run(move |home| ops::make_dir(home, &rel_path, mode))
+            .await
+    }
+
+    pub async fn modify_bookmarks(&self, rel_path: &Path, add: bool) -> Result<()> {
+        if rel_path.components().any(|part| {
+            matches!(
+                part,
+                Component::ParentDir | Component::RootDir | Component::Prefix(_)
+            )
+        }) {
+            return Err(Error::Fs("Invalid bookmark path".into()));
+        }
+        let rel_path = clean_path(rel_path);
+        self.run(move |home| bookmarks::modify_bookmarks(home, &rel_path, add))
+            .await
+    }
+
+    pub async fn move_to(&self, rel_path: &Path, to: &Path) -> Result<FileEntry> {
+        let rel_path = clean_path(rel_path);
+        let to = clean_path(to);
+        self.check_movable(&rel_path)?;
+        self.check_access(&to, Access::Write)?;
+        self.run(move |home| ops::move_to(home, &rel_path, &to))
+            .await
+    }
+
+    pub async fn read_bookmarks(&self) -> Result<Vec<String>> {
+        self.run(bookmarks::read_bookmarks).await
+    }
+
+    pub async fn read_chunk(
+        &self,
+        rel_path: &Path,
+        start: u64,
+        end: Option<u64>,
+    ) -> Result<(FileEntry, Vec<u8>)> {
+        let rel_path = clean_path(rel_path);
+        self.check_access(&rel_path, Access::ReadFile)?;
+        self.run(move |home| ops::read_chunk(home, &rel_path, start, end))
+            .await
+    }
+
+    pub async fn read_dir(&self, rel_path: &Path) -> Result<Vec<FileEntry>> {
+        let rel_path = clean_path(rel_path);
+        self.check_access(&rel_path, Access::ReadDir)?;
+        self.run(move |home| ops::read_dir(home, &rel_path)).await
+    }
+
+    /// Reads the admin-provided search index.
+    pub async fn read_file_index(&self) -> Result<Vec<u8>> {
+        // The index is search metadata, not a browsable file, so its own ACL rule
+        // must not be required. Individual indexed paths are still ACL-checked.
+        let path = Path::new(".cache/giraffepath/files.v1");
+        let (file, content) = self
+            .run(move |home| ops::read_small_file(home, path, MAX_INDEX_SIZE))
+            .await?;
+        if file.size > MAX_INDEX_SIZE {
+            return Err(Error::Fs("File search index exceeds 64 MiB".into()));
+        }
+        Ok(content)
+    }
+
+    pub async fn read_file_stream(
+        &self,
+        rel_path: &Path,
+        start: u64,
+        end: Option<u64>,
+    ) -> Result<(FileEntry, ChunkReceiver)> {
+        let rel_path = clean_path(rel_path);
+        self.check_access(&rel_path, Access::ReadFile)?;
+        streams::read_file_stream(self.home(), &rel_path, start, end).await
+    }
+
+    pub async fn read_small_file(
+        &self,
+        rel_path: &Path,
+        max_size: u64,
+    ) -> Result<(FileEntry, Vec<u8>)> {
+        let rel_path = clean_path(rel_path);
+        self.check_access(&rel_path, Access::ReadFile)?;
+        self.run(move |home| ops::read_small_file(home, &rel_path, max_size))
+            .await
+    }
+
+    pub async fn read_trash(&self) -> Result<Vec<TrashInfo>> {
+        self.run(ops::read_trash).await
+    }
+
+    pub async fn restore_from_trash(&self, id: &str) -> Result<FileEntry> {
+        let info = self
+            .read_trash()
+            .await?
+            .into_iter()
+            .find(|info| info.id == id)
+            .ok_or_else(|| Error::Fs("Trash item does not exist".into()))?;
+        self.check_access(&info.orig_path, Access::Write)?;
+        let id = id.to_owned();
+        self.run(move |home| ops::restore_from_trash(home, &id))
+            .await
+    }
+
+    pub async fn send_to_trash(&self, rel_path: &Path) -> Result<TrashInfo> {
+        let rel_path = clean_path(rel_path);
+        self.check_movable(&rel_path)?;
+        self.run(move |home| ops::send_to_trash(home, &rel_path))
+            .await
+    }
+
+    /// Stats a path the connection may list as a directory.
+    pub async fn stat(&self, rel_path: &Path) -> Result<FileEntry> {
+        let rel_path = clean_path(rel_path);
+        self.check_access(&rel_path, Access::ReadDir)?;
+        self.run(move |home| ops::stat(home, &rel_path)).await
+    }
+
+    /// Stats a path the connection may either list or read.
+    pub async fn stat_entry(&self, rel_path: &Path) -> Result<FileEntry> {
+        let rel_path = clean_path(rel_path);
+        if !self.can_access(&rel_path, Access::ReadDir) {
+            self.check_access(&rel_path, Access::ReadFile)?;
+        }
+        self.run(move |home| ops::stat(home, &rel_path)).await
+    }
+
+    /// Stats a path the connection may read as a file.
+    pub async fn stat_file(&self, rel_path: &Path) -> Result<FileEntry> {
+        let rel_path = clean_path(rel_path);
+        self.check_access(&rel_path, Access::ReadFile)?;
+        self.run(move |home| ops::stat(home, &rel_path)).await
+    }
+
+    pub async fn write_file(&self, rel_path: &Path, content: Vec<u8>) -> Result<()> {
+        match self
+            .write_file_stream(
+                rel_path,
+                single_chunk(content).await?,
+                UploadPolicy::Replace,
+            )
+            .await?
+        {
+            UploadOutcome::Uploaded(_) => Ok(()),
+            UploadOutcome::Conflict | UploadOutcome::Skipped => {
+                unreachable!("Replace policy cannot conflict or skip")
+            }
+        }
+    }
+
+    pub async fn write_file_stream(
+        &self,
+        rel_path: &Path,
+        chunks: mpsc::Receiver<UploadChunk>,
+        policy: UploadPolicy,
+    ) -> Result<UploadOutcome> {
+        let rel_path = clean_path(rel_path);
+        self.check_access(&rel_path, Access::WriteFile)?;
+        streams::write_file_stream(self.home(), &rel_path, chunks, policy).await
+    }
+
+    fn check_access(&self, rel_path: &Path, level: Access) -> Result<()> {
+        if self.can_access(rel_path, level) {
+            Ok(())
+        } else {
+            Err(acl_error(rel_path, level))
+        }
+    }
+
+    /// Walks the directory to archive, enforcing the archive limits and file ACLs.
+    async fn check_archive_contents(&self, rel_path: &Path) -> Result<()> {
+        let mut pending = vec![rel_path.to_path_buf()];
+        let mut entries = 0usize;
+        let mut input_size = 0u64;
+        while let Some(dir) = pending.pop() {
+            for file in self.read_dir(&dir).await? {
+                entries += 1;
+                if entries > MAX_ARCHIVE_ENTRIES {
+                    return Err(Error::Fs("Directory archive exceeds 10,000 entries".into()));
+                }
+                if file.is_dir {
+                    pending.push(PathBuf::from(&file.rel_path));
+                } else {
+                    self.check_access(Path::new(&file.rel_path), Access::ReadFile)?;
+                    input_size = input_size.saturating_add(file.size);
+                    if input_size > MAX_ARCHIVE_INPUT_SIZE {
+                        return Err(Error::Fs(
+                            "Directory archive exceeds 1 GiB uncompressed".into(),
+                        ));
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Checks that `rel_path` may be moved, copied or trashed as a whole, which is not
+    /// allowed when it contains a protected path.
+    fn check_movable(&self, rel_path: &Path) -> Result<()> {
+        self.check_access(rel_path, Access::Write)?;
+        if self.is_protected(rel_path, true) {
+            return Err(acl_error(rel_path, Access::Write));
+        }
+        Ok(())
+    }
+
+    fn home(&self) -> &Path {
+        &self.home
+    }
+
+    /// Whether `rel_path` resolves to a protected path or, with `include_ancestors`, contains one.
+    fn is_protected(&self, rel_path: &Path, include_ancestors: bool) -> bool {
+        let path = resolve_existing(&self.home.join(rel_path));
+        let user_data_dir = resolve_existing(&self.home.join(USER_DATA_DIR));
+        [self.app_data_dir.as_path(), user_data_dir.as_path()]
+            .into_iter()
+            .any(|protected| {
+                path.starts_with(protected) || (include_ancestors && protected.starts_with(&path))
+            })
+    }
+
+    /// Runs a blocking filesystem operation on the home directory.
+    async fn run<T: Send + 'static>(
+        &self,
+        operation: impl FnOnce(&Path) -> Result<T> + Send + 'static,
+    ) -> Result<T> {
+        let home = self.home.clone();
+        blocking(move || operation(&home)).await
+    }
+}
+
+/// The GiraffePath data directory of `username`, whose home directory is in `root`.
+pub fn user_data_dir(root: &Path, username: &str) -> Result<PathBuf> {
+    Ok(user_home(root, username)?.join(USER_DATA_DIR))
+}
+
+fn acl_error(rel_path: &Path, level: Access) -> Error {
+    Error::Acl((rel_path.to_string_lossy().to_string(), level.to_string()))
+}
+
+/// Runs a whole filesystem job on one blocking thread. `tokio::fs` would hand over every
+/// call separately, and dropping the request could leave the job half done.
+async fn blocking<T: Send + 'static>(
+    operation: impl FnOnce() -> Result<T> + Send + 'static,
+) -> Result<T> {
+    tokio::task::spawn_blocking(operation)
+        .await
+        .map_err(|err| Error::Fs(format!("Filesystem task failed: {err}")))?
+}
+
+/// Makes a path relative to the home directory, resolving `..` without leaving it.
+fn clean_path(rel_path: &Path) -> PathBuf {
+    rel_path.components().fold(PathBuf::new(), |mut acc, part| {
+        match part {
+            Component::Normal(name) => acc.push(name),
+            Component::ParentDir => {
+                acc.pop();
+            }
+            Component::RootDir | Component::CurDir | Component::Prefix(_) => {}
+        }
+        acc
+    })
+}
+
+/// Resolves symlinks in the longest existing prefix of `path`, keeping the rest as written.
+fn resolve_existing(path: &Path) -> PathBuf {
+    let mut existing = path;
+    let mut rest = Vec::new();
+    loop {
+        if let Ok(resolved) = existing.canonicalize() {
+            return rest.iter().rev().fold(resolved, |acc, name| acc.join(name));
+        }
+        match (existing.parent(), existing.file_name()) {
+            (Some(parent), Some(name)) => {
+                rest.push(name);
+                existing = parent;
+            }
+            _ => return path.to_path_buf(),
+        }
+    }
+}
+
+async fn single_chunk(content: Vec<u8>) -> Result<mpsc::Receiver<UploadChunk>> {
+    let (sender, receiver) = mpsc::channel(2);
+    for chunk in [UploadChunk::Data(content), UploadChunk::Complete] {
+        sender
+            .send(chunk)
+            .await
+            .map_err(|_| Error::Fs("Failed to queue file content".into()))?;
+    }
+    Ok(receiver)
+}
+
+/// Resolves `<root>/<username>`, which must be a directory owned by the process user.
+fn user_home(root: &Path, username: &str) -> Result<PathBuf> {
+    use std::os::unix::fs::MetadataExt;
+    let not_found = || Error::NotFound(format!("No home directory for {username:?}"));
+    if !crate::helpers::is_valid_username(username) {
+        return Err(not_found());
+    }
+    let home = std::fs::canonicalize(root.join(username)).map_err(|_| not_found())?;
+    let metadata = std::fs::metadata(&home).map_err(|_| not_found())?;
+    // SAFETY: geteuid has no preconditions and cannot fail.
+    let owned = metadata.uid() == unsafe { libc::geteuid() };
+    match metadata.is_dir() && owned {
+        true => Ok(home),
+        false => Err(not_found()),
+    }
+}
+
+#[cfg(test)]
+mod tests;

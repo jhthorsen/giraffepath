@@ -99,7 +99,8 @@ pub async fn save(
     match Acl::validate_text(&text) {
         Err(errors) => page.errors = errors,
         Ok(()) => {
-            app.save_app_acl(username, connection_id, text)
+            app.credentials
+                .write_acl(&username, &connection_id, &text)
                 .await
                 .map_err(|_| err(StatusCode::INTERNAL_SERVER_ERROR, "Could not save ACL"))?;
             page.message = "ACL saved. It applies to new requests immediately.".to_owned();

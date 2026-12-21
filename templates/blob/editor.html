@@ -20,16 +20,10 @@
           on:change="el.requestSubmit(); el.reset()">
           <fieldset id="text_encoding_options" style="text-align:right">
             <legend class="offscreen">Encoding</legend>
-            <label><input type="radio" name="encoding" value="utf-8"
-                {% if encoding.label()=="utf-8" %}checked{% endif %}> UTF-8</label>
-            <label><input type="radio" name="encoding" value="windows-1252"
-                {% if encoding.label()=="windows-1252" %}checked{% endif %}> Windows-1252</label>
-            <label><input type="radio" name="encoding" value="shift_jis"
-                {% if encoding.label()=="shift_jis" %}checked{% endif %}> Shift_JIS (CP932)</label>
-            <label><input type="radio" name="encoding" value="iso-2022-jp"
-                {% if encoding.label()=="iso-2022-jp" %}checked{% endif %}> ISO-2022-JP</label>
-            <label><input type="radio" name="encoding" value="euc-jp"
-                {% if encoding.label()=="euc-jp" %}checked{% endif %}> EUC-JP</label>
+            {% for option in TextEncoding::ALL %}
+            <label><input type="radio" name="encoding" value="{{ option.label() }}"
+                {% if option == encoding %}checked{% endif %}> {{ option.name() }}</label>
+            {% endfor %}
           </fieldset>
         </form>
       </li>

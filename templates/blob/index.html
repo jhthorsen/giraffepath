@@ -45,6 +45,23 @@
     <a role="button" href="/{{ username | urlencode }}/raw/{{ file.rel_path | urlencode }}?dl=true" download>
       Download {{ file.name }}
     </a>
+    {% if choose_encoding %}
+    <form class="download-encoding" method="get"
+      action="/{{ username | urlencode }}/blob/{{ file.rel_path | urlencode }}">
+      {% if let Some(encoding) = failed_encoding %}
+      <p role="status">This file could not be read as {{ encoding.name() }}.</p>
+      {% endif %}
+      <label for="blob_encoding">If this is a text file, open it with another encoding</label>
+      <fieldset role="group">
+        <select id="blob_encoding" name="encoding">
+          {% for option in TextEncoding::ALL %}
+          <option value="{{ option.label() }}" {% if failed_encoding.as_ref() == Some(option) %}selected{% endif %}>{{ option.name() }}</option>
+          {% endfor %}
+        </select>
+        <button type="submit">Open</button>
+      </fieldset>
+    </form>
+    {% endif %}
   </section>
   {% else if file.is_markdown() %}
   <section class="markdown-preview" aria-label="Markdown preview">{{ self.markdown_html() | safe }}</section>
@@ -103,6 +120,10 @@
 
       h2 {
         margin-top: 1rem;
+      }
+
+      .download-encoding {
+        margin-top: 2rem;
       }
 
       dl {

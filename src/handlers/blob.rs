@@ -70,6 +70,10 @@ pub struct Page {
     content: String,
     file: crate::models::FileEntry,
     download: bool,
+    /// Offers a choice of encodings, for a text file that could not be decoded.
+    choose_encoding: bool,
+    /// The requested encoding, if it did not fit the file.
+    failed_encoding: Option<TextEncoding>,
 }
 
 impl Page {
@@ -135,7 +139,16 @@ pub async fn get(
     let encoding = query.encoding.as_deref().and_then(TextEncoding::from_label);
     let (file, document, encoding_warning) = read_text(&home, path, encoding).await?;
     let Some(document) = document else {
-        return blob_page(ctx, username, file, String::new(), true);
+        return render_page(Page {
+            ctx,
+            username,
+            breadcrumbs: super::Breadcrumb::make_breadcrumbs(&rel_path),
+            content: String::new(),
+            choose_encoding: file.size <= MAX_BYTES as u64,
+            failed_encoding: encoding,
+            file,
+            download: true,
+        });
     };
     if view == View::Markdown {
         return blob_page(ctx, username, file, document.source, false);
@@ -185,6 +198,8 @@ fn blob_page(
         content,
         file,
         download,
+        choose_encoding: false,
+        failed_encoding: None,
     })
 }
 
@@ -292,6 +307,34 @@ mod tests {
     }
 
     #[test]
+    fn download_page_offers_encodings_only_for_undecodable_text() {
+        let render = |choose_encoding, failed_encoding| {
+            Page {
+                ctx: RequestContext {
+                    csr: false,
+                    nonce: "test".into(),
+                },
+                username: "alice".into(),
+                breadcrumbs: Vec::new(),
+                content: String::new(),
+                download: true,
+                choose_encoding,
+                failed_encoding,
+                file: file("data.csv", 10),
+            }
+            .render()
+            .unwrap()
+        };
+        let html = render(true, Some(TextEncoding::EucJp));
+        for encoding in TextEncoding::ALL {
+            assert!(html.contains(&format!("value=\"{}\"", encoding.label())));
+        }
+        assert!(html.contains("could not be read as EUC-JP"));
+        assert!(!render(true, None).contains("could not be read as"));
+        assert!(!render(false, None).contains("name=\"encoding\""));
+    }
+
+    #[test]
     fn editor_escapes_untrusted_source_and_filenames() {
         let rendered = EditorPage {
             ctx: RequestContext {
@@ -382,6 +425,8 @@ mod tests {
             breadcrumbs: Vec::new(),
             content: content.into(),
             download: false,
+            choose_encoding: false,
+            failed_encoding: None,
             file: file(name, content.len() as u64),
         }
         .render()
@@ -399,6 +444,8 @@ mod tests {
             breadcrumbs: Vec::new(),
             content: String::new(),
             download: false,
+            choose_encoding: false,
+            failed_encoding: None,
             file: crate::models::FileEntry {
                 name: "notes.txt".into(),
                 rel_path: "Documents/my notes/notes.txt".into(),
@@ -423,6 +470,8 @@ mod tests {
                 breadcrumbs: super::super::Breadcrumb::make_breadcrumbs("notes.md"),
                 content: "Preview text".into(),
                 download: false,
+                choose_encoding: false,
+                failed_encoding: None,
                 file: file("notes.md", 12),
             }
             .render()

@@ -1,4 +1,5 @@
 pub const MAX_BYTES: usize = 2 * 1024 * 1024;
+use chardetng::{EncodingDetector, Iso2022JpDetection, Utf8Detection};
 use encoding_rs::{EUC_JP, Encoding, ISO_2022_JP, SHIFT_JIS, WINDOWS_1252};
 
 /// The editing surface uses LF; encoding information stays with the remote source.
@@ -19,15 +20,18 @@ pub enum TextEncoding {
 }
 
 impl TextEncoding {
+    pub const ALL: [Self; 5] = [
+        Self::Utf8,
+        Self::Windows1252,
+        Self::ShiftJis,
+        Self::Iso2022Jp,
+        Self::EucJp,
+    ];
+
     pub fn from_label(label: &str) -> Option<Self> {
-        match label {
-            "utf-8" => Some(Self::Utf8),
-            "windows-1252" => Some(Self::Windows1252),
-            "shift_jis" => Some(Self::ShiftJis),
-            "euc-jp" => Some(Self::EucJp),
-            "iso-2022-jp" => Some(Self::Iso2022Jp),
-            _ => None,
-        }
+        Self::ALL
+            .into_iter()
+            .find(|encoding| encoding.label() == label)
     }
 
     pub fn label(self) -> &'static str {
@@ -37,6 +41,17 @@ impl TextEncoding {
             Self::ShiftJis => "shift_jis",
             Self::EucJp => "euc-jp",
             Self::Iso2022Jp => "iso-2022-jp",
+        }
+    }
+
+    /// The name shown to users.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Utf8 => "UTF-8",
+            Self::Windows1252 => "Windows-1252",
+            Self::ShiftJis => "Shift_JIS (CP932)",
+            Self::EucJp => "EUC-JP",
+            Self::Iso2022Jp => "ISO-2022-JP",
         }
     }
 
@@ -70,6 +85,7 @@ impl LineEndings {
     }
 }
 
+/// Decodes with the requested encoding, or with the first detected encoding that fits.
 pub fn decode(bytes: &[u8], requested: Option<TextEncoding>) -> Result<Document, String> {
     if bytes.len() > MAX_BYTES {
         return Err("Text editing is limited to 2 MiB".into());
@@ -81,43 +97,12 @@ pub fn decode(bytes: &[u8], requested: Option<TextEncoding>) -> Result<Document,
     {
         return Err("UTF-16 and UTF-32 text files are not supported".into());
     }
-    let (source, encoding) = match requested {
-        Some(encoding) => (decode_exact(bytes, encoding)?, encoding),
-        None => match decode_exact(bytes, TextEncoding::Utf8) {
-            Ok(source) => (source, TextEncoding::Utf8),
-            Err(_) => (
-                decode_exact(bytes, TextEncoding::Windows1252)?,
-                TextEncoding::Windows1252,
-            ),
-        },
-    };
-    if source
-        .chars()
-        .any(|ch| ch.is_control() && !matches!(ch, '\t' | '\n' | '\r'))
-    {
-        return Err("Binary files cannot be edited as text".into());
+    match requested {
+        Some(encoding) => decode_as(bytes, encoding),
+        None => decode_as(bytes, TextEncoding::Utf8)
+            .or_else(|_| decode_as(bytes, guess_legacy_encoding(bytes)))
+            .or_else(|_| decode_as(bytes, TextEncoding::Windows1252)),
     }
-    let bom = encoding == TextEncoding::Utf8 && source.starts_with('\u{feff}');
-    let source = if bom {
-        source.strip_prefix('\u{feff}').unwrap()
-    } else {
-        &source
-    };
-    let crlf = source.matches("\r\n").count();
-    let cr = source.matches('\r').count() - crlf;
-    let lf = source.matches('\n').count() - crlf;
-    let line_endings = match (crlf > 0, cr > 0, lf > 0) {
-        (true, false, false) => LineEndings::CrLf,
-        (false, true, false) => LineEndings::Cr,
-        (false, false, _) => LineEndings::Lf,
-        _ => LineEndings::Mixed,
-    };
-    Ok(Document {
-        source: source.replace("\r\n", "\n").replace('\r', "\n"),
-        line_endings,
-        encoding,
-        bom,
-    })
 }
 
 /// Decodes with the requested encoding, falling back to detection when the text does not fit it.
@@ -166,6 +151,37 @@ pub fn encode(source: &str, original: &[u8], encoding: TextEncoding) -> Result<V
     Ok(encoded)
 }
 
+fn decode_as(bytes: &[u8], encoding: TextEncoding) -> Result<Document, String> {
+    let source = decode_exact(bytes, encoding)?;
+    if source
+        .chars()
+        .any(|ch| ch.is_control() && !matches!(ch, '\t' | '\n' | '\r'))
+    {
+        return Err("Binary files cannot be edited as text".into());
+    }
+    let bom = encoding == TextEncoding::Utf8 && source.starts_with('\u{feff}');
+    let source = if bom {
+        source.strip_prefix('\u{feff}').unwrap()
+    } else {
+        &source
+    };
+    let crlf = source.matches("\r\n").count();
+    let cr = source.matches('\r').count() - crlf;
+    let lf = source.matches('\n').count() - crlf;
+    let line_endings = match (crlf > 0, cr > 0, lf > 0) {
+        (true, false, false) => LineEndings::CrLf,
+        (false, true, false) => LineEndings::Cr,
+        (false, false, _) => LineEndings::Lf,
+        _ => LineEndings::Mixed,
+    };
+    Ok(Document {
+        source: source.replace("\r\n", "\n").replace('\r', "\n"),
+        line_endings,
+        encoding,
+        bom,
+    })
+}
+
 fn decode_exact(bytes: &[u8], encoding: TextEncoding) -> Result<String, String> {
     let text = match encoding.codec() {
         None => std::str::from_utf8(bytes)
@@ -205,6 +221,17 @@ fn encode_exact(text: &str, encoding: TextEncoding) -> Result<Vec<u8>, String> {
             Ok(bytes.into_owned())
         }
     }
+}
+
+/// Guesses between the supported encodings other than UTF-8; Windows-1252 unless it looks Japanese.
+fn guess_legacy_encoding(bytes: &[u8]) -> TextEncoding {
+    let mut detector = EncodingDetector::new(Iso2022JpDetection::Allow);
+    detector.feed(bytes, true);
+    let guess = detector.guess(None, Utf8Detection::Deny);
+    TextEncoding::ALL
+        .into_iter()
+        .find(|encoding| encoding.codec() == Some(guess))
+        .unwrap_or(TextEncoding::Windows1252)
 }
 
 #[cfg(test)]
@@ -248,6 +275,32 @@ mod tests {
             let (document, warning) = decode_or_detect(b"text\0binary", requested);
             assert!(document.is_none());
             assert!(warning.is_none());
+        }
+    }
+
+    #[test]
+    fn detects_japanese_encodings_without_misreading_western_text() {
+        let japanese = "日付,金額,摘要\r\n2025/10/01,1200,東京電力　カード\r\n";
+        for encoding in [
+            TextEncoding::Utf8,
+            TextEncoding::ShiftJis,
+            TextEncoding::EucJp,
+            TextEncoding::Iso2022Jp,
+        ] {
+            let bytes = encode_exact(japanese, encoding).unwrap();
+            let document = decode(&bytes, None).unwrap();
+            assert_eq!(document.encoding, encoding);
+            assert_eq!(document.source, japanese.replace("\r\n", "\n"));
+        }
+        for western in [
+            "café",
+            "Blåbærsyltetøy på brødskive, æ ø å\n",
+            "Größe;Straße;Übung\r\n",
+            "“Señor” — 100 €\n",
+        ] {
+            let bytes = encode_exact(western, TextEncoding::Windows1252).unwrap();
+            let document = decode(&bytes, None).unwrap();
+            assert_eq!(document.encoding, TextEncoding::Windows1252, "{western}");
         }
     }
 

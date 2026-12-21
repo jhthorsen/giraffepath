@@ -120,11 +120,12 @@ Directory downloads need Info-ZIP's `zip` command on the `PATH`.
 
 ## Text editor
 
-Text files up to 2 MiB open in an editor (Markdown has a **Preview** link). Save with **Save** or Ctrl/Cmd+S.
-Files are decoded as UTF-8, falling back to Windows-1252; other Japanese encodings can be chosen in the options
-menu. Saves keep the BOM, consistent line endings and the final newline; mixed line endings become LF. The last
-save wins. Binary, oversized and unknown files show a download page instead. Read-only ACLs give a read-only view.
-CodeJar and Prism are vendored locally; see `static/EDITOR-DEPENDENCIES.md`.
+Text files up to 2 MiB open in an editor (Markdown has a **Preview** link). Save with **Save** or Ctrl/Cmd+S. Files
+are decoded as UTF-8, otherwise Shift_JIS, EUC-JP, ISO-2022-JP or Windows-1252 is detected; another encoding can be
+chosen in the options menu, or on the download page if the text cannot be decoded. Saves keep the BOM, consistent
+line endings and the final newline; mixed line endings become LF. The last save wins. Binary, oversized and unknown
+files show a download page instead. Read-only ACLs give a read-only view. CodeJar and Prism are vendored locally;
+see `static/EDITOR-DEPENDENCIES.md`.
 
 ## Trash
 

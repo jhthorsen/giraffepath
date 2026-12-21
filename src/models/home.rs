@@ -109,6 +109,16 @@ impl UserHome {
         self.acl.check(rel_path, level) && !self.is_protected(rel_path, false)
     }
 
+    /// Whether the listed entry can be opened: directories need `ReadDir`, files `ReadFile`.
+    pub fn can_open(&self, file: &FileEntry) -> bool {
+        let level = if file.is_dir {
+            Access::ReadDir
+        } else {
+            Access::ReadFile
+        };
+        self.can_access(Path::new(&file.rel_path), level)
+    }
+
     pub async fn check_upload_conflict(&self, rel_path: &Path) -> Result<bool> {
         let rel_path = clean_path(rel_path);
         self.check_access(&rel_path, Access::WriteFile)?;

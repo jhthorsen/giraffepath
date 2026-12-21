@@ -64,6 +64,29 @@ async fn acl_limits_what_a_connection_can_do() {
     assert!(!fixture.path("Public/b.txt").exists());
 }
 
+#[tokio::test]
+async fn can_open_checks_files_and_directories() {
+    let fixture = Fixture::new("r /Public\n- /Public/secret\n- /Public/secret.txt\n");
+    for dir in ["Public/open", "Public/secret"] {
+        fs::create_dir_all(fixture.path(dir)).unwrap();
+    }
+    for file in ["Public/open.txt", "Public/secret.txt"] {
+        fs::write(fixture.path(file), "x").unwrap();
+    }
+    let home = fixture.web();
+
+    let mut openable: Vec<_> = home
+        .read_dir(Path::new("Public"))
+        .await
+        .unwrap()
+        .into_iter()
+        .filter(|file| home.can_open(file))
+        .map(|file| file.name)
+        .collect();
+    openable.sort();
+    assert_eq!(openable, ["open", "open.txt"]);
+}
+
 async fn collect(mut chunks: ChunkReceiver) -> Vec<u8> {
     let mut content = Vec::new();
     while let Some(chunk) = chunks.recv().await {

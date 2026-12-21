@@ -78,7 +78,7 @@
             <input type="checkbox" form="browser_trash_form" name="id[]" value="{{ file.rel_path }}"
               popovertarget="browser_files_action" data-popover-events="focus hover" aria-label="Select {{ file.name }}"
               on:load on:popover:beforeopen="if (!el.checked) evt.preventDefault()" on:change="renderBrowserForms()"
-              {% if denied_directories.contains(file.rel_path.as_str()) %}disabled{% endif %}>
+              {% if denied_paths.contains(file.rel_path.as_str()) %}disabled{% endif %}>
           </td>
           <td class="name">
             <form action="/{{ username | urlencode }}/actions/move_to/{{ rel_dir | urlencode }}" method="post"
@@ -88,9 +88,9 @@
                 autocomplete="off" required on:load on:blur="toggleBrowserRename(el.closest('tr'), false)"
                 on:keydown="if (evt.key === 'Escape') { evt.preventDefault(); abortBrowserRename(el.closest('tr')) }">
             </form>
-            {% if denied_directories.contains(file.rel_path.as_str()) %}
-            <span class="action-browse denied-directory" aria-disabled="true"
-              title="You do not have access to this directory">
+            {% if denied_paths.contains(file.rel_path.as_str()) %}
+            <span class="action-{% if file.is_dir %}browse{% else %}blob{% endif %} denied-entry" aria-disabled="true"
+              title="You do not have access to this {% if file.is_dir %}directory{% else %}file{% endif %}">
               {{ macros::file_icon(file.is_dir, file.extension().unwrap_or_default().to_ascii_lowercase(), file.rel_path) }}
               {{ file.name }} <span class="access-denied" aria-label="Access denied">&#128274;</span></span>
             {% else %}
@@ -103,13 +103,13 @@
           </td>
           <td class="action-rename">
             <button type="button" aria-label="Rename {{ file.name }}"
-              {% if denied_directories.contains(file.rel_path.as_str()) %}disabled{% endif %} on:load
+              {% if denied_paths.contains(file.rel_path.as_str()) %}disabled{% endif %} on:load
               on:mousedown="evt.preventDefault()" on:click="toggleBrowserRename(el.closest('tr'))"
               data-kbd="r:browserRename"><span class="icon" aria-hidden="true">&#xf044;</span></button>
           </td>
           <td class="action-bookmark">
             <form action="/{{ username | urlencode }}/bookmarks/{{ file.rel_path | urlencode }}">
-              <button type="button" {% if denied_directories.contains(file.rel_path.as_str()) %}disabled{% endif %}
+              <button type="button" {% if denied_paths.contains(file.rel_path.as_str()) %}disabled{% endif %}
                 aria-label="{% if bookmarked_paths.contains(&file.rel_path) %}Remove bookmark for{% else %}Add bookmark for{% endif %} {{ file.name }}"
                 on:load
                 on:click="evt.preventDefault(); ctx.fetch(el.form.action, {method: '{% if bookmarked_paths.contains(&file.rel_path) %}DELETE{% else %}POST{% endif %}'}).then(response => { if (response?.ok) ctx.dispatch(document.getElementById('file_browser_sidebar'), 'refresh-bookmarks') })"><span
@@ -119,9 +119,9 @@
           </td>
           <td class="size">{{ file.size_human() }}</td>
           <td class="action-download">
-            {% if denied_directories.contains(file.rel_path.as_str()) %}
+            {% if denied_paths.contains(file.rel_path.as_str()) %}
             <button type="button" disabled aria-label="Download unavailable for {{ file.name }}"
-              title="You do not have access to this directory"><span class="icon"
+              title="You do not have access to this {% if file.is_dir %}directory{% else %}file{% endif %}"><span class="icon"
                 aria-hidden="true">&#xf019;</span></button>
             {% else %}
             <a href="/{{ username | urlencode }}/raw/{{ file.rel_path | urlencode }}?dl=true" download

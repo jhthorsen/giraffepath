@@ -271,7 +271,7 @@
         font-size: 0.8em;
       }
 
-      .denied-directory {
+      .denied-entry {
         display: block;
         overflow: hidden;
         max-width: max(12rem, calc(100vw - 38rem));
@@ -345,6 +345,12 @@
     .icon {
       color: var(--pico-ins-color);
     }
+  }
+
+  /* Pico disables pointer events on disabled buttons, which would hide the title. */
+  .browser-action-save:disabled {
+    pointer-events: auto;
+    cursor: not-allowed;
   }
 
   .browser-action-parent .icon {

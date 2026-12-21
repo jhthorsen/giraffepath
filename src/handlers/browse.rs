@@ -1,5 +1,4 @@
 use crate::helpers::*;
-use crate::models::acl::Access;
 use std::{collections::HashSet, path::PathBuf};
 
 #[derive(Template)]
@@ -13,7 +12,7 @@ pub struct Page {
     rel_dir: String,
     bookmarked_paths: Vec<String>,
     upload_csrf: String,
-    denied_directories: HashSet<String>,
+    denied_paths: HashSet<String>,
 }
 
 pub async fn browse(
@@ -44,12 +43,9 @@ pub async fn browse(
         .into_iter()
         .filter(|f| !f.name.starts_with('.'))
         .collect();
-    let denied_directories = files
+    let denied_paths = files
         .iter()
-        .filter(|file| {
-            file.is_dir
-                && !home.can_access(PathBuf::from(&file.rel_path).as_path(), Access::ReadDir)
-        })
+        .filter(|file| !home.can_open(file))
         .map(|file| file.rel_path.clone())
         .collect();
     let summary = crate::models::file_entry::FileSummary::from_entries(files.iter());
@@ -61,7 +57,7 @@ pub async fn browse(
         rel_dir,
         bookmarked_paths,
         upload_csrf,
-        denied_directories,
+        denied_paths,
         files,
         summary,
     };

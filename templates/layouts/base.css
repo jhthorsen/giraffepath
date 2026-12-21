@@ -35,6 +35,12 @@ article {
   }
 }
 
+button.link {
+  background: transparent;
+  padding: 0 !important;
+  border: 0;
+}
+
 dialog {
   >article {
     border-radius: 1rem;

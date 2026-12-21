@@ -37,20 +37,17 @@ enum ErrorPresentation {
 
 impl ErrorPresentation {
     fn from_headers(headers: &HeaderMap) -> Self {
-        let wants_event_stream = headers
+        let accept = headers
             .get(header::ACCEPT)
             .and_then(|value| value.to_str().ok())
-            .is_some_and(|value| {
-                value
-                    .split(',')
-                    .any(|part| part.trim().starts_with("text/event-stream"))
-            });
-        if wants_event_stream {
+            .unwrap_or_default();
+        let accepts = |mime: &str| accept.split(',').any(|part| part.trim().starts_with(mime));
+        if accepts("text/event-stream") {
             Self::ServerSentEvent
-        } else if headers.contains_key("x-nonce") {
-            Self::Notification
-        } else {
+        } else if accepts("text/html") || !headers.contains_key("x-nonce") {
             Self::Page
+        } else {
+            Self::Notification
         }
     }
 }
@@ -300,13 +297,13 @@ mod tests {
         async fn fail() -> HttpResult {
             Err(err(StatusCode::FORBIDDEN, "No <access>"))
         }
-        let send = |header: Option<(&'static str, &'static str)>| async move {
+        let send = |headers: &'static [(&'static str, &'static str)]| async move {
             let app = Router::new()
                 .route("/", get(fail))
                 .layer(axum::middleware::from_fn(error_response_middleware));
             let mut request = Request::builder().uri("/");
-            if let Some((name, value)) = header {
-                request = request.header(name, value);
+            for (name, value) in headers {
+                request = request.header(*name, *value);
             }
             let response = app
                 .oneshot(request.body(Body::empty()).unwrap())
@@ -324,16 +321,27 @@ mod tests {
             )
         };
 
-        let (status, _, body) = send(None).await;
+        let (status, _, body) = send(&[]).await;
         assert_eq!(status, StatusCode::FORBIDDEN);
         assert!(!body.contains("<access>"));
 
-        let (status, _, body) = send(Some(("x-nonce", "abc"))).await;
+        for headers in [
+            &[("x-nonce", "abc")][..],
+            &[("x-nonce", "abc"), ("accept", "*/*")][..],
+        ] {
+            let (status, _, body) = send(headers).await;
+            assert_eq!(status, StatusCode::FORBIDDEN);
+            assert!(body.contains("notification:show"));
+            assert!(!body.contains("<access>"));
+        }
+
+        let (status, _, body) = send(&[("x-nonce", "abc"), ("accept", "text/html")]).await;
         assert_eq!(status, StatusCode::FORBIDDEN);
-        assert!(body.contains("notification:show"));
+        assert!(body.contains("<body"));
+        assert!(!body.contains("notification:show"));
         assert!(!body.contains("<access>"));
 
-        let (status, content_type, body) = send(Some(("accept", "text/event-stream"))).await;
+        let (status, content_type, body) = send(&[("accept", "text/event-stream")]).await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(content_type.unwrap(), "text/event-stream");
         assert!(body.starts_with("event: sse-notification\ndata: "));

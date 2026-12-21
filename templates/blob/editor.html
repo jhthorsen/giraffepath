@@ -5,7 +5,9 @@
 {% block nav_items %}
 <li>
   <button type="submit" id="text_save" class="browser-action-save" form="text_save_form" disabled
-    aria-label="Save {{ file.name }}" title="Save"><span class="icon" aria-hidden="true">&#xf0c7;</span></button>
+    {% if editable %}aria-label="Save {{ file.name }}" title="Save"
+    {% else %}aria-label="Cannot save {{ file.name }}: the file is read-only" title="This file is read-only"
+    {% endif %}><span class="icon" aria-hidden="true">&#xf0c7;</span></button>
 </li>
 <li>
   <details class="dropdown simple text-options">

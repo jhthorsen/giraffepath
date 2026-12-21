@@ -2,16 +2,28 @@
 //!
 //! The process runs as the user who owns the files, so the operating system enforces
 //! permissions. On top of that, every request is restricted by the connection's ACL, and
-//! the GiraffePath data directories (sessions, credentials and ACLs) are never reachable.
+//! the GiraffePath data directories (sessions, credentials, ACLs and search databases) are
+//! never reachable.
 
 use super::acl::{Access, Acl};
 use super::{Error, FileEntry, TrashInfo};
 use std::path::{Component, Path, PathBuf};
+use std::time::Duration;
 use tokio::sync::{Semaphore, mpsc};
 
 mod bookmarks;
+mod extract;
+mod index;
+mod index_rules;
+mod indexer;
 mod ops;
+mod search;
 mod streams;
+
+pub use extract::{EXTRACT_COMMAND, Extractor, run_extract_command};
+pub use search::{ContentMatch, SearchResults, SnippetPart, highlight_name};
+
+use indexer::{Change, ChangeSender, Indexer};
 
 type Result<T> = std::result::Result<T, Error>;
 
@@ -20,7 +32,6 @@ pub type ChunkReceiver = mpsc::Receiver<Result<Vec<u8>>>;
 
 const MAX_ARCHIVE_ENTRIES: usize = 10_000;
 const MAX_ARCHIVE_INPUT_SIZE: u64 = 1024 * 1024 * 1024;
-const MAX_INDEX_SIZE: u64 = 64 * 1024 * 1024;
 
 /// Only one directory archive is created at a time.
 static ARCHIVE_LIMITER: Semaphore = Semaphore::const_new(1);
@@ -55,6 +66,7 @@ pub const USER_DATA_DIR: &str = ".config/giraffepath";
 /// owned by the process user.
 #[derive(Clone)]
 pub struct Homes {
+    changes: ChangeSender,
     /// The process data directory, which holds the sessions.
     data_dir: PathBuf,
     root: PathBuf,
@@ -62,10 +74,11 @@ pub struct Homes {
 
 impl Homes {
     /// Serves the home directories in `root`. Paths inside `data_dir` and each user's
-    /// `USER_DATA_DIR` are never accessible, even through symlinks, and their ancestors
+    /// `USER_DATA_DIR` and `INDEX_DIR` are never accessible, even through symlinks, and their ancestors
     /// cannot be moved or copied.
     pub fn new(root: &Path, data_dir: &Path) -> Self {
         Self {
+            changes: ChangeSender::default(),
             data_dir: resolve_existing(data_dir),
             root: resolve_existing(root),
         }
@@ -79,6 +92,7 @@ impl Homes {
         Ok(UserHome {
             acl,
             app_data_dir: self.data_dir.clone(),
+            changes: self.changes.clone(),
             home,
         })
     }
@@ -87,6 +101,35 @@ impl Homes {
     pub fn serves(&self, username: &str) -> bool {
         user_home(self.root.as_path(), username).is_ok()
     }
+
+    /// Keeps the search databases of all served homes up to date from a background task,
+    /// which looks for changes made by other programs every `interval`. Must be called from
+    /// a Tokio runtime.
+    pub fn start_indexer(&mut self, extractor: Extractor, interval: Duration) {
+        let (sender, receiver) = indexer::change_channel();
+        let indexer = Indexer::new(self.clone(), extractor);
+        indexer::start(indexer, receiver, interval);
+        self.changes = sender;
+    }
+
+    /// Opens every served home directory once, with the ACL that limits all connections.
+    fn served(&self) -> Vec<UserHome> {
+        let Ok(entries) = std::fs::read_dir(&self.root) else {
+            return Vec::new();
+        };
+        let mut homes: Vec<UserHome> = Vec::new();
+        for name in entries.filter_map(|entry| entry.ok()?.file_name().into_string().ok()) {
+            if !self.serves(&name) {
+                continue;
+            }
+            match self.open(&name, "web") {
+                Ok(home) if homes.iter().all(|other| other.home != home.home) => homes.push(home),
+                Ok(_) => {}
+                Err(error) => tracing::warn!(%error, name, "Could not open home for indexing"),
+            }
+        }
+        homes
+    }
 }
 
 /// One user's home directory as seen through one connection's ACL.
@@ -94,6 +137,7 @@ impl Homes {
 pub struct UserHome {
     acl: Acl,
     app_data_dir: PathBuf,
+    changes: ChangeSender,
     /// The resolved home directory of the user.
     home: PathBuf,
 }
@@ -131,8 +175,11 @@ impl UserHome {
         let to = clean_path(to);
         self.check_movable(&rel_path)?;
         self.check_access(&to, Access::Write)?;
-        self.run(move |home| ops::copy_to(home, &rel_path, &to))
-            .await
+        let file = self
+            .run(move |home| ops::copy_to(home, &rel_path, &to))
+            .await?;
+        self.notify(Change::Changed(PathBuf::from(&file.rel_path)));
+        Ok(file)
     }
 
     pub async fn create_directory_zip_stream(
@@ -196,8 +243,19 @@ impl UserHome {
         let to = clean_path(to);
         self.check_movable(&rel_path)?;
         self.check_access(&to, Access::Write)?;
-        self.run(move |home| ops::move_to(home, &rel_path, &to))
-            .await
+        let from = rel_path.clone();
+        let file = self
+            .run(move |home| ops::move_to(home, &rel_path, &to))
+            .await?;
+        let to = PathBuf::from(&file.rel_path);
+        self.notify(Change::Moved { from, to });
+        Ok(file)
+    }
+
+    /// Counts the files that cannot be found by content yet, or returns `None` when nothing
+    /// has been indexed.
+    pub async fn pending_files(&self) -> Result<Option<u64>> {
+        search::pending_files(self).await
     }
 
     pub async fn read_bookmarks(&self) -> Result<Vec<String>> {
@@ -220,20 +278,6 @@ impl UserHome {
         let rel_path = clean_path(rel_path);
         self.check_access(&rel_path, Access::ReadDir)?;
         self.run(move |home| ops::read_dir(home, &rel_path)).await
-    }
-
-    /// Reads the admin-provided search index.
-    pub async fn read_file_index(&self) -> Result<Vec<u8>> {
-        // The index is search metadata, not a browsable file, so its own ACL rule
-        // must not be required. Individual indexed paths are still ACL-checked.
-        let path = Path::new(".cache/giraffepath/files.v1");
-        let (file, content) = self
-            .run(move |home| ops::read_small_file(home, path, MAX_INDEX_SIZE))
-            .await?;
-        if file.size > MAX_INDEX_SIZE {
-            return Err(Error::Fs("File search index exceeds 64 MiB".into()));
-        }
-        Ok(content)
     }
 
     pub async fn read_file_stream(
@@ -271,15 +315,35 @@ impl UserHome {
             .ok_or_else(|| Error::Fs("Trash item does not exist".into()))?;
         self.check_access(&info.orig_path, Access::Write)?;
         let id = id.to_owned();
-        self.run(move |home| ops::restore_from_trash(home, &id))
-            .await
+        let file = self
+            .run(move |home| ops::restore_from_trash(home, &id))
+            .await?;
+        self.notify(Change::Changed(PathBuf::from(&file.rel_path)));
+        Ok(file)
+    }
+
+    /// Searches the names, text and metadata of the indexed files below `directory`. Only
+    /// files the connection may read are returned.
+    pub async fn search(
+        &self,
+        query: &str,
+        directory: &Path,
+        limit: usize,
+    ) -> Result<SearchResults> {
+        let query = query.replace('\0', " ").trim().to_string();
+        let directory = clean_path(directory).to_string_lossy().into_owned();
+        search::search(self, &query, &directory, limit).await
     }
 
     pub async fn send_to_trash(&self, rel_path: &Path) -> Result<TrashInfo> {
         let rel_path = clean_path(rel_path);
         self.check_movable(&rel_path)?;
-        self.run(move |home| ops::send_to_trash(home, &rel_path))
-            .await
+        let path = rel_path.clone();
+        let info = self
+            .run(move |home| ops::send_to_trash(home, &rel_path))
+            .await?;
+        self.notify(Change::Changed(path));
+        Ok(info)
     }
 
     /// Stats a path the connection may list as a directory.
@@ -329,7 +393,11 @@ impl UserHome {
     ) -> Result<UploadOutcome> {
         let rel_path = clean_path(rel_path);
         self.check_access(&rel_path, Access::WriteFile)?;
-        streams::write_file_stream(self.home(), &rel_path, chunks, policy).await
+        let outcome = streams::write_file_stream(self.home(), &rel_path, chunks, policy).await?;
+        if let UploadOutcome::Uploaded(path) = &outcome {
+            self.notify(Change::Changed(path.clone()));
+        }
+        Ok(outcome)
     }
 
     fn check_access(&self, rel_path: &Path, level: Access) -> Result<()> {
@@ -384,12 +452,23 @@ impl UserHome {
     /// Whether `rel_path` resolves to a protected path or, with `include_ancestors`, contains one.
     fn is_protected(&self, rel_path: &Path, include_ancestors: bool) -> bool {
         let path = resolve_existing(&self.home.join(rel_path));
-        let user_data_dir = resolve_existing(&self.home.join(USER_DATA_DIR));
-        [self.app_data_dir.as_path(), user_data_dir.as_path()]
-            .into_iter()
-            .any(|protected| {
-                path.starts_with(protected) || (include_ancestors && protected.starts_with(&path))
-            })
+        self.protected_paths().iter().any(|protected| {
+            path.starts_with(protected) || (include_ancestors && protected.starts_with(&path))
+        })
+    }
+
+    /// Tells the indexer about a change that was made.
+    fn notify(&self, change: Change) {
+        self.changes.send(&self.home, change);
+    }
+
+    /// The resolved directories that must never be reachable.
+    fn protected_paths(&self) -> [PathBuf; 3] {
+        [
+            self.app_data_dir.clone(),
+            resolve_existing(&self.home.join(USER_DATA_DIR)),
+            resolve_existing(&self.home.join(index::INDEX_DIR)),
+        ]
     }
 
     /// Runs a blocking filesystem operation on the home directory.

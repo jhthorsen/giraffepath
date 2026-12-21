@@ -14,7 +14,34 @@ rw /Public
 # r /Templates
 r /Videos
 # rw /Upload
-#";
+
+# Not indexed for search: caches, dependencies and build output
+-i **/cache/
+-i **/Cache/
+-i **/Caches/
+-i **/node_modules/
+-i **/bower_components/
+-i **/vendor/
+-i **/venv/
+-i **/__pycache__/
+-i **/target/
+-i **/pkg/
+-i **/build/
+-i **/dist/
+-i **/DerivedData/
+-i **/.git
+-i **/.svn
+-i **/.hg
+-i **/.cache
+-i **/.cargo
+-i **/.rustup
+-i **/.npm
+-i **/.gradle
+-i **/.m2
+-i **/.venv
+-i **/.tox
+-i **/.stversions
+";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Access {
@@ -72,21 +99,61 @@ pub struct Rule {
     pattern: String,
 }
 
+/// Whether matching files are indexed for search. Does not affect access.
+#[derive(Clone, Debug)]
+struct IndexRule {
+    is_indexed: bool,
+    pattern: String,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Acl {
     /// Rules this ACL can never exceed, from `base.acl`.
     base: Vec<Rule>,
+    /// What to index for search, from `base.acl`.
+    index_rules: Vec<IndexRule>,
     rules: Vec<Rule>,
 }
 
 impl Acl {
+    /// Whether the rules say that `rel_path` is indexed for search or not, or `None` when
+    /// they do not mention it.
+    pub fn can_index(&self, rel_path: &Path) -> Option<bool> {
+        let path = normalize(rel_path);
+        self.index_rules
+            .iter()
+            .rev()
+            .find(|rule| pattern_covers(&rule.pattern, &path))
+            .map(|rule| rule.is_indexed)
+    }
+
     /// Returns `true` if both this ACL and its base ACL permit `required` for `rel_path`.
     pub fn check(&self, rel_path: &Path, required: Access) -> bool {
         find_access(&self.rules, rel_path).check(required)
             && find_access(&self.base, rel_path).check(required)
     }
 
+    /// Whether the rules may ask for a file at or below `dir` to be indexed. Never misses
+    /// one, but may be wrong about patterns with wildcards.
+    pub fn may_contain_indexed(&self, dir: &Path) -> bool {
+        let rules = self.index_rules.iter();
+        may_contain(dir, rules.map(|rule| (rule.is_indexed, &*rule.pattern)))
+    }
+
+    /// Whether a file at or below `dir` may be readable. Never misses one, but may be wrong
+    /// about patterns with wildcards.
+    pub fn may_contain_readable(&self, dir: &Path) -> bool {
+        [&self.base, &self.rules].into_iter().all(|rules| {
+            let rules = rules.iter();
+            may_contain(
+                dir,
+                rules.map(|rule| (rule.access != Access::Deny, &*rule.pattern)),
+            )
+        })
+    }
+
     pub fn parse_rules(content: &[u8]) -> Self {
+        let mut index_rules = vec![];
         let mut rules = vec![];
         for line in content.lines() {
             let Ok(line) = line else {
@@ -102,6 +169,15 @@ impl Acl {
                 continue;
             };
 
+            let pattern = pattern.trim();
+            if matches!(access_str, "i" | "-i") {
+                index_rules.push(IndexRule {
+                    is_indexed: access_str == "i",
+                    pattern: pattern.to_string(),
+                });
+                continue;
+            }
+
             for access in match access_str {
                 "-" => vec![Access::Deny],
                 "r" => vec![Access::Read],
@@ -111,13 +187,14 @@ impl Acl {
             } {
                 rules.push(Rule {
                     access,
-                    pattern: pattern.trim().to_string(),
+                    pattern: pattern.to_string(),
                 });
             }
         }
 
         Self {
             base: rules.clone(),
+            index_rules,
             rules,
         }
     }
@@ -134,6 +211,7 @@ impl Acl {
 
         let mut acl = Self::read_file(&dir.join(format!("{connection_id}.acl")))?;
         acl.base = base.rules;
+        acl.index_rules = base.index_rules;
         Ok(acl)
     }
 
@@ -172,11 +250,11 @@ impl Acl {
                 None | Some((_, "")) => {
                     errors.push(format!("Line {number}: expected \"<access> <pattern>\""))
                 }
-                Some((access, _)) if !matches!(access, "-" | "r" | "w" | "rw") => errors.push(
-                    format!("Line {number}: access must be one of -, r, w or rw, not \"{access}\""),
+                Some((access, _)) if !matches!(access, "-" | "r" | "w" | "rw" | "i" | "-i") => errors.push(
+                    format!("Line {number}: access must be one of -, r, w, rw, i or -i, not \"{access}\""),
                 ),
-                Some((_, pattern)) if !pattern.starts_with('/') && pattern != "**" => errors.push(
-                    format!("Line {number}: pattern must start with / (or be **)"),
+                Some((_, pattern)) if relative_pattern(pattern).is_none() => errors.push(
+                    format!("Line {number}: pattern must start with / or **/ (or be **)"),
                 ),
                 _ => {}
             }
@@ -233,15 +311,14 @@ fn create_default(path: &Path) -> std::io::Result<()> {
 }
 
 fn find_access(rules: &[Rule], rel_path: &Path) -> Access {
-    let normalized = rel_path.to_string_lossy();
-    let normalized = normalized.trim_start_matches('/').trim_end_matches('/');
+    let normalized = normalize(rel_path);
 
     // Last-match wins (like .gitignore): rules at the bottom override earlier ones,
     // so a catch-all deny at the top is overridden by specific allows below.
     let access = rules
         .iter()
         .rev()
-        .find(|r| rule_covers(r, normalized))
+        .find(|r| pattern_covers(&r.pattern, &normalized))
         .map(|r| r.access)
         .unwrap_or(Access::Deny);
 
@@ -253,31 +330,20 @@ fn find_access(rules: &[Rule], rel_path: &Path) -> Access {
     }
 }
 
-fn rule_covers(rule: &Rule, path: &str) -> bool {
-    let Some(pat) = rule.pattern.strip_prefix('/') else {
-        return false;
-    };
-
-    let mut current = path;
-    loop {
-        if glob_match(pat.as_bytes(), current.as_bytes()) {
-            return true;
-        }
-        match current.rfind('/') {
-            Some(i) => current = &current[..i],
-            None => return false,
-        }
-    }
-}
-
 fn glob_match(pat: &[u8], path: &[u8]) -> bool {
     if pat.is_empty() {
         return path.is_empty();
     }
 
+    // `**/` — matches any number of whole directories, including none
+    if let Some(after) = pat.strip_prefix(b"**/") {
+        return (0..=path.len())
+            .filter(|i| *i == 0 || path[i - 1] == b'/')
+            .any(|i| glob_match(after, &path[i..]));
+    }
+
     // `**` — matches any sequence of characters including `/`
-    if pat.starts_with(b"**") {
-        let after = pat[2..].strip_prefix(b"/").unwrap_or(&pat[2..]);
+    if let Some(after) = pat.strip_prefix(b"**") {
         return (0..=path.len()).any(|i| glob_match(after, &path[i..]));
     }
 
@@ -307,6 +373,66 @@ fn glob_match(pat: &[u8], path: &[u8]) -> bool {
         return false;
     }
     glob_match(&pat[1..], &path[1..])
+}
+
+/// Whether the last matching `(allows, pattern)` may allow something at or below `dir`.
+fn may_contain<'a>(dir: &Path, rules: impl DoubleEndedIterator<Item = (bool, &'a str)>) -> bool {
+    let dir = normalize(dir);
+    for (allows, pattern) in rules.rev() {
+        if pattern_covers(pattern, &dir) {
+            // Also covers everything below, so earlier rules do not matter.
+            return allows;
+        }
+        if allows && may_match_below(pattern, Path::new(&dir)) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Whether `pattern` may match something below `dir`, judging by its part before any wildcard.
+fn may_match_below(pattern: &str, dir: &Path) -> bool {
+    let Some(pattern) = relative_pattern(pattern) else {
+        return false;
+    };
+    let is_literal = |part: &&str| !part.contains(['*', '?']);
+    let literal = pattern
+        .split('/')
+        .take_while(is_literal)
+        .collect::<std::path::PathBuf>();
+    literal.starts_with(dir) || (pattern.contains(['*', '?']) && dir.starts_with(&literal))
+}
+
+fn normalize(rel_path: &Path) -> String {
+    rel_path.to_string_lossy().trim_matches('/').to_string()
+}
+
+/// Whether `pattern` matches `path` or a directory containing it.
+fn pattern_covers(pattern: &str, path: &str) -> bool {
+    let Some(pattern) = relative_pattern(pattern) else {
+        return false;
+    };
+
+    let mut current = path;
+    loop {
+        if glob_match(pattern.as_bytes(), current.as_bytes()) {
+            return true;
+        }
+        match current.rfind('/') {
+            Some(i) => current = &current[..i],
+            None => return false,
+        }
+    }
+}
+
+/// The pattern relative to the home directory, or `None` if it is not anchored there.
+fn relative_pattern(pattern: &str) -> Option<&str> {
+    let relative = match pattern.strip_prefix('/') {
+        Some(relative) => relative,
+        None if pattern == "**" || pattern.starts_with("**/") => pattern,
+        None => return None,
+    };
+    Some(relative.trim_end_matches('/'))
 }
 
 #[cfg(test)]
@@ -356,6 +482,53 @@ r /Videos
         assert_eq!(acl.find_rule(Path::new(".ssh")), Access::Deny);
         assert_eq!(acl.find_rule(Path::new(".config")), Access::Deny);
         assert_eq!(acl.find_rule(Path::new(".local")), Access::Deny);
+    }
+
+    #[test]
+    fn test_index_rules() {
+        let acl = Acl::parse_rules(
+            b"r /Documents\n-i **/target/\n-i /Documents/tmp*\ni /Documents/mine/target\n",
+        );
+        for (path, expected) in [
+            ("Documents/a.txt", None),
+            ("Documents/mytarget/a.txt", None),
+            ("target", Some(false)),
+            ("Documents/app/target/debug/a.txt", Some(false)),
+            ("Documents/tmp1/a.txt", Some(false)),
+            ("Documents/mine/target/a.txt", Some(true)),
+        ] {
+            assert_eq!(acl.can_index(Path::new(path)), expected, "{path}");
+        }
+        // Access is not affected.
+        assert!(acl.check(Path::new("Documents/target/a"), Access::ReadFile));
+        assert!(!acl.check(Path::new("target/a"), Access::ReadFile));
+
+        assert!(acl.may_contain_indexed(Path::new("Documents/mine")));
+        assert!(!acl.may_contain_indexed(Path::new("Documents/app")));
+        // The default rules only apply to files the default ACL can read.
+        let acl = Acl::parse_rules(DEFAULT_ACL);
+        for path in ["Documents/app/node_modules/x.js", "Downloads/cache/x"] {
+            assert_eq!(acl.can_index(Path::new(path)), Some(false), "{path}");
+            assert!(acl.check(Path::new(path), Access::ReadFile), "{path}");
+        }
+    }
+
+    #[test]
+    fn test_may_contain_readable() {
+        let acl =
+            Acl::parse_rules(b"- **\nr /Documents\n- /Documents/secret\nr /a/b/c\nr /x/*/y\n");
+        for (dir, expected) in [
+            ("", true),
+            ("Documents/work", true),
+            ("Documents/secret/deep", false),
+            ("a", true),
+            ("a/b/c/d", true),
+            ("a/other", false),
+            ("x/anything", true),
+            ("projects", false),
+        ] {
+            assert_eq!(acl.may_contain_readable(Path::new(dir)), expected, "{dir}");
+        }
     }
 
     #[test]
@@ -472,6 +645,12 @@ r /Videos
         assert!(glob_match(b"documents/**", b"documents/work/files"));
         assert!(glob_match(b"**", b"any/path/here"));
         assert!(glob_match(b"**", b""));
+        assert!(glob_match(b"**/target", b"target"));
+        assert!(glob_match(b"**/target", b"a/b/target"));
+        assert!(!glob_match(b"**/target", b"mytarget"));
+        assert!(!glob_match(b"**/target", b"a/mytarget"));
+        assert!(glob_match(b"a/**/b", b"a/b"));
+        assert!(glob_match(b"a/**/b", b"a/x/y/b"));
     }
 
     #[test]
@@ -484,8 +663,16 @@ r /Videos
     #[test]
     fn test_validate_text() {
         assert!(Acl::validate_text(&String::from_utf8_lossy(DEFAULT_ACL)).is_ok());
-        assert!(Acl::validate_text("rw /Documents/**\n- /Secret\n").is_ok());
-        for bad in ["x /Documents", "rw", "rw Documents", "r  ", "r /a\0"] {
+        assert!(Acl::validate_text("rw /Documents/**\n- /Secret\n-i **/a/\ni /b").is_ok());
+        for bad in [
+            "x /Documents",
+            "rw",
+            "rw Documents",
+            "r  ",
+            "r /a\0",
+            "-i a",
+            "r **a",
+        ] {
             assert!(Acl::validate_text(bad).is_err(), "{bad:?}");
         }
         assert_eq!(Acl::validate_text("r /a\nbad\nr b").unwrap_err().len(), 2);

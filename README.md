@@ -45,7 +45,7 @@ A GiraffePath process runs as a Unix user and serves `/home/<username>` (see [`G
 - [ ] Click-to-edit breadcrumb navigation
 - [ ] File detail preview pane
 - [ ] Lazy-load file entries via SSE
-- [x] Fuzzy file search (admin-provided index)
+- [x] Fuzzy file name search and full-text search in documents
 - [x] Keyboard shortcuts (j/k/h/l vim navigation)
 - [x] Remember selected row when navigating back
 - [x] Multi-select with bulk delete and move
@@ -78,6 +78,7 @@ GiraffePath reads its settings from the environment and from a `.env` file in th
 | `GIRAFFEPATH_DATA_DIR` | `~/.local/share/giraffepath` | Session files. |
 | `HOST`, `PORT` | `127.0.0.1`, `3000` | Listen address. |
 | `SECURE_SESSION` | `true` | Send the session cookie only over HTTPS. |
+| `GIRAFFEPATH_INDEX_INTERVAL` | `900` | Seconds between scans for files changed by other programs; `0` disables indexing. See [Search](#search). |
 | `GIRAFFEPATH_MAX_UPLOAD_BYTES` | `1000000000` | Maximum size of browser and WebDAV uploads. |
 
 The served directory is `$GIRAFFEPATH_ROOT/<username>`, including symlinks out of it, so GiraffePath can reach anything the Unix user can. ACLs then limit what the browser and each WebDAV credential can do.
@@ -90,7 +91,7 @@ An IdP user can sign in when `$GIRAFFEPATH_ROOT/<preferred_username>` is a direc
 
 ### Data directory
 
-`GIRAFFEPATH_DATA_DIR` holds the session files and is created with mode `0700` at startup. It must be private to one instance: never point several instances at the same directory. Each served home also has `~/.config/giraffepath`, holding that user's WebDAV credential hashes (`app_credentials`) and ACLs (`acl/`). Neither directory is ever served. The browser and WebDAV cannot read, list or change anything in them, even through symlinks, and their parent directories cannot be moved, copied, trashed or downloaded as an archive.
+`GIRAFFEPATH_DATA_DIR` holds the session files and is created with mode `0700` at startup. It must be private to one instance: never point several instances at the same directory. Each served home also has `~/.config/giraffepath`, holding that user's WebDAV credential hashes (`app_credentials`) and ACLs (`acl/`), and `~/.cache/giraffepath`, holding the search database. None of these directories are ever served. The browser and WebDAV cannot read, list or change anything in them, even through symlinks, and their parent directories cannot be moved, copied, trashed or downloaded as an archive.
 
 ### Running one instance per user
 
@@ -149,20 +150,33 @@ Configure your client with:
 - Basic Auth username: the connection ID, **not** the account username
 - Basic Auth password: the generated app password
 
-ACLs are stored in `~/.config/giraffepath/acl/` of the served home. Browser access uses `base.acl`, and each credential uses `app_{connection_id}.acl`, which can only narrow `base.acl`. App ACLs can be edited from the account page; `base.acl` is view-only there. A missing ACL is initialized using the existing default rules on first use. ACL changes apply to the next request. Deleting a credential revokes its password for new requests and removes its ACL file; a request already in progress may finish. To replace a password without downtime, create another credential, configure its ACL and update your client before deleting the old credential.
+ACLs are stored in `~/.config/giraffepath/acl/` of the served home. Browser access uses `base.acl`, and each credential uses `app_{connection_id}.acl`, which can only narrow `base.acl`. App ACLs can be edited from the account page; `base.acl` is view-only there. A missing ACL is created on first use with the default rules: read and write for `/Desktop`, `/Downloads` and `/Public`, read-only for `/Documents`, `/Music` and `/Videos`, and no access to anything else. The default rules also keep caches, dependencies and build output out of [search](#search). Patterns start with `/`, or with `**/` to match at any depth. ACL changes apply to the next request. Deleting a credential revokes its password for new requests and removes its ACL file; a request already in progress may finish. To replace a password without downtime, create another credential, configure its ACL and update your client before deleting the old credential.
 
 Credential metadata and hashes are stored in `~/.config/giraffepath/app_credentials` of the served home, one `created_at:connection_id:password_hash` record per line (dates use `YYYY-MM-DD`), with mode `0600` and atomic replacement. Credentials are loaded into memory on first access, not at startup. Manage credentials through the Account page; do not edit these files by hand or run multiple application processes against the same credential store.
 
-## Fuzzy file search
+## Search
 
-Search reads the newline-delimited `~/.cache/giraffepath/files.v1` index. GiraffePath does not create or update the index and does not scan directories; the administrator controls which files are searchable by maintaining this file. The index itself is not subject to ACL rules, but each line (a path relative to the home directory) is checked against the user's ACL before it is shown.
+Search finds files by name (fuzzy) and by content: the text, title and author of plain text, PDF, Office, OpenDocument, EPUB, email and other formats supported by [omniparse](https://crates.io/crates/omniparse). Text in images and scanned documents is not recognized. Opening search from a directory limits it to that directory and its descendants.
 
-For example, as the user:
+GiraffePath maintains the index itself, in the SQLite database `~/.cache/giraffepath/search.db` of each served home. Files changed through GiraffePath are indexed right away; other changes are found by a scan at startup and every `GIRAFFEPATH_INDEX_INTERVAL` seconds. Until then, search may list files that no longer exist. The database can be deleted while GiraffePath is stopped, and is then built again. Expect it to take two to three times the size of the extracted text.
 
-```sh
-mkdir -p ~/.cache/giraffepath
-cd ~
-fdfind -tf | LC_ALL=C sort > ~/.cache/giraffepath/files.v1
+- Only files that `base.acl` lets the browser read are indexed, and every result is checked against the current ACL. With the default ACL, that is the directories listed under [WebDAV credentials](#webdav-credentials).
+- Hidden files, files ignored by `.gitignore` or `.ignore`, and symlinks are not indexed.
+- Rules in `base.acl` control what else to leave out, see below.
+- Contents are indexed for documents: the formats above, Markdown, and `.txt`, `.rst`, `.org`, `.csv` and `.tsv` files. Source code and other text files are only searchable by content inside a git repository, and otherwise by name. A repository in the home directory itself does not count.
+- Text files over 2 MiB and other files over 64 MiB are found by name only. At most 1 MiB of text is indexed per file.
+- Every word in the query must occur in the file. Words are matched anywhere in the text, also inside other words, which makes Japanese work.
+- Words of one or two characters work too, such as 東京 or 茶, but the results are not ranked.
+
+`-i` and `i` rules in `base.acl` change what is indexed, without changing who can read or write it. The last matching one wins:
+
+```
+# Leave out every directory with this name, and everything in it
+-i **/node_modules/
+# Include this one after all, even if it is hidden or ignored by git
+i /Documents/website/node_modules
 ```
 
-`fdfind` applies its own ignore rules and defaults. Use `fdfind --hidden -tf` if hidden files should be included. Sorted indexes let directory-scoped queries seek to the directory's range; unsorted indexes still work but require scanning the entries to find that range. The search form has separate Directory and Fuzzy query fields. Opening search from a directory pre-fills Directory with that location; matching includes its descendants. The fuzzy query is matched against each path relative to the selected directory. The index can be refreshed by the administrator at any time and must be smaller than 64 MiB and readable by the user.
+A new `base.acl` leaves out common names such as `cache`, `node_modules`, `target`, `pkg`, `build`, `dist` and `vendor`. Names are case-sensitive. Remove a rule, or add an `i` rule below it, if you use such a name for something else; Go projects, for example, keep source code in `pkg`. An existing `base.acl` is never changed, so add the rules you want to it. A new `-i` rule hides files from search immediately, and other changes apply at the next scan. These rules have no effect in the ACL of a WebDAV credential.
+
+Documents are parsed one at a time in a separate low-priority process with a 30 second limit and, on Linux, a 1 GiB memory limit, so a damaged file cannot take down the server.

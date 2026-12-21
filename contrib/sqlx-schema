@@ -1,0 +1,26 @@
+#!/bin/sh
+# Creates the search tables of src/models/home/schema.sql in the SQLite database of
+# DATABASE_URL (from the environment or .env), which the sqlx::query! macros are checked
+# against when building. Run it after changing the schema. Other tables are left alone.
+set -eu
+cd "$(dirname "$0")/.."
+if [ -z "${DATABASE_URL:-}" ] && [ -f .env ]; then
+  DATABASE_URL="$(sed -n 's/^DATABASE_URL=//p' .env | tail -n 1)"
+fi
+case "${DATABASE_URL:-}" in
+  sqlite:*) ;;
+  *) echo "DATABASE_URL must be set to sqlite:<path>" >&2; exit 1 ;;
+esac
+database="${DATABASE_URL#sqlite:}"
+database="${database#//}"
+database="${database%%\?*}"
+mkdir -p "$(dirname "$database")"
+{
+  echo "BEGIN;"
+  echo "DROP TABLE IF EXISTS file_grams;"
+  echo "DROP TABLE IF EXISTS file_text;"
+  echo "DROP TABLE IF EXISTS files;"
+  cat src/models/home/schema.sql
+  echo "COMMIT;"
+} | sqlite3 "$database"
+echo "Created the search tables in $database"

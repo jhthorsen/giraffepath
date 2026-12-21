@@ -1,4 +1,6 @@
 use crate::helpers::*;
+use crate::models::FileEntry;
+use crate::models::home::{ContentMatch, SearchResults, SnippetPart, highlight_name};
 use std::path::Path as FsPath;
 
 const DEFAULT_RESULTS_LIMIT: usize = 60;
@@ -22,13 +24,62 @@ pub struct Page {
     pub limit: usize,
     pub bookmarked_paths: Vec<String>,
     pub return_to: String,
+    /// Files matching by name and content first, then by name, then by content.
     pub results: Vec<SearchResult>,
+    /// Files waiting to be indexed, or `None` without an index. Only looked up when
+    /// nothing was found.
+    pub pending: Option<u64>,
     pub summary: crate::models::file_entry::FileSummary,
 }
 
 pub struct SearchResult {
-    pub file: crate::models::FileEntry,
+    pub file: FileEntry,
+    /// The file name, with what was found marked.
+    pub name: Vec<SnippetPart>,
     pub parent: String,
+    /// The text around a content match.
+    pub snippet: Vec<SnippetPart>,
+}
+
+impl SearchResult {
+    /// Lists each found file once: those found by both name and content first, then
+    /// those found by name, then those found by content.
+    fn merge(query: &str, found: SearchResults) -> Vec<Self> {
+        let mut contents = found.contents;
+        let (mut results, mut names) = (Vec::new(), Vec::new());
+        for file in found.names {
+            match contents
+                .iter()
+                .position(|content| content.file.rel_path == file.rel_path)
+            {
+                Some(index) => {
+                    let ContentMatch { file, snippet } = contents.remove(index);
+                    results.push(Self::new(query, file, snippet));
+                }
+                None => names.push(Self::new(query, file, Vec::new())),
+            }
+        }
+        results.extend(names);
+        results.extend(
+            contents
+                .into_iter()
+                .map(|found| Self::new(query, found.file, found.snippet)),
+        );
+        results
+    }
+
+    fn new(query: &str, file: FileEntry, snippet: Vec<SnippetPart>) -> Self {
+        let parent = FsPath::new(&file.rel_path)
+            .parent()
+            .map(|parent| parent.to_string_lossy().to_string())
+            .unwrap_or_default();
+        Self {
+            name: highlight_name(query, &file.name),
+            file,
+            parent,
+            snippet,
+        }
+    }
 }
 
 pub async fn search(
@@ -64,53 +115,17 @@ pub async fn search(
         .unwrap_or(DEFAULT_RESULTS_LIMIT)
         .min(MAX_RESULTS_LIMIT);
     let mut bookmarked_paths = Vec::new();
-    let results: Vec<SearchResult> = if query.trim().is_empty() {
-        Vec::new()
-    } else {
+    let mut pending = None;
+    let mut results = Vec::new();
+    if !query.trim().is_empty() {
         let home = app.homes.open(&username, "web")?;
         bookmarked_paths = home.read_bookmarks().await.unwrap_or_default();
-        let index = home.read_file_index().await?;
-        let paths = String::from_utf8_lossy(&index)
-            .lines()
-            .map(|line| line.trim_end_matches('\r').to_string())
-            .collect::<Vec<_>>();
-        let candidates = if directory.is_empty() {
-            paths.iter().map(String::as_str).collect()
-        } else {
-            paths_in_directory(&paths, &directory)
-        };
-        let mut matches = candidates
-            .into_iter()
-            .filter_map(|path| {
-                let path_buf = FsPath::new(path);
-                if valid_path(path_buf).is_err() {
-                    return None;
-                }
-                let score = fuzzy_score_path(&query, path)?;
-                Some((score, path.to_string()))
-            })
-            .collect::<Vec<_>>();
-
-        matches.sort_by(|(score_a, path_a), (score_b, path_b)| {
-            score_b
-                .cmp(score_a)
-                .then_with(|| path_a.to_lowercase().cmp(&path_b.to_lowercase()))
-        });
-
-        let mut results = Vec::new();
-        for (_, path) in matches.into_iter().take(limit) {
-            let Ok(file) = home.stat_file(FsPath::new(&path)).await else {
-                continue;
-            };
-            let parent = FsPath::new(&file.rel_path)
-                .parent()
-                .filter(|parent| !parent.as_os_str().is_empty())
-                .map(|parent| parent.to_string_lossy().to_string())
-                .unwrap_or_default();
-            results.push(SearchResult { file, parent });
+        let found = home.search(&query, FsPath::new(&directory), limit).await?;
+        results = SearchResult::merge(&query, found);
+        if results.is_empty() {
+            pending = home.pending_files().await?;
         }
-        results
-    };
+    }
 
     let return_to = format!(
         "/{}/search?directory={}&q={}&limit={limit}",
@@ -133,6 +148,7 @@ pub async fn search(
             bookmarked_paths,
             return_to,
             results,
+            pending,
             summary,
         }
         .render()?,
@@ -140,122 +156,49 @@ pub async fn search(
     .into_response())
 }
 
-fn paths_in_directory<'a>(paths: &'a [String], directory: &str) -> Vec<&'a str> {
-    let prefix = format!("{directory}/");
-    let mut candidates = Vec::new();
-
-    if paths.windows(2).all(|pair| pair[0] <= pair[1]) {
-        let start = paths.partition_point(|path| path.as_str() < prefix.as_str());
-        for path in paths[start..]
-            .iter()
-            .take_while(|path| path.starts_with(&prefix))
-        {
-            candidates.push(path.as_str());
-        }
-    } else {
-        // Keep search correct for older or manually maintained unsorted indexes.
-        for path in paths.iter().filter(|path| path.starts_with(&prefix)) {
-            candidates.push(path.as_str());
-        }
-    }
-
-    candidates
-}
-
-fn fuzzy_score_path(query: &str, path: &str) -> Option<i64> {
-    fuzzy_score(query, path.rsplit('/').next()?)
-}
-
-fn fuzzy_score(query: &str, candidate: &str) -> Option<i64> {
-    if query.is_empty() {
-        return None;
-    }
-
-    let needle = query.to_lowercase().chars().collect::<Vec<_>>();
-    let haystack = candidate.to_lowercase().chars().collect::<Vec<_>>();
-    let mut last_match = None;
-    let mut score = 0_i64;
-    let mut matched = 0;
-
-    for character in needle {
-        let start = last_match.map_or(0, |position| position + 1);
-        let position = haystack
-            .iter()
-            .enumerate()
-            .skip(start)
-            .find_map(|(index, candidate)| (*candidate == character).then_some(index))?;
-
-        score += 10;
-        if last_match.is_some_and(|previous| previous + 1 == position) {
-            score += 12;
-        }
-        if position == 0
-            || candidate
-                .chars()
-                .nth(position - 1)
-                .is_some_and(|previous| matches!(previous, '/' | '_' | '-' | '.' | ' '))
-        {
-            score += 8;
-        }
-        score -= position as i64;
-        last_match = Some(position);
-        matched += 1;
-    }
-
-    score -= last_match.unwrap_or_default() as i64 + 1 - matched as i64;
-    Some(score)
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{fuzzy_score, fuzzy_score_path, paths_in_directory};
+    use super::*;
 
-    #[test]
-    fn fuzzy_search_matches_subsequences_and_ranks_compact_matches_higher() {
-        let compact = fuzzy_score("fbr", "foo_bar.rs").unwrap();
-        let spread = fuzzy_score("fbr", "files_backup_reports.txt").unwrap();
-        assert!(compact > spread);
-        assert!(fuzzy_score("xyz", "foo_bar.rs").is_none());
-        assert!(fuzzy_score("", "foo_bar.rs").is_none());
+    fn file(rel_path: &str) -> FileEntry {
+        FileEntry {
+            name: rel_path.rsplit('/').next().unwrap().to_string(),
+            rel_path: rel_path.to_string(),
+            ..FileEntry::default()
+        }
     }
 
     #[test]
-    fn fuzzy_search_matches_only_the_basename() {
-        assert!(fuzzy_score_path("src", "src/other/file.txt").is_none());
-        assert!(fuzzy_score_path("file", "src/files/file.txt").is_some());
-    }
-
-    #[test]
-    fn directory_scope_includes_descendants_in_sorted_or_unsorted_paths() {
-        let sorted = vec![
-            "other/file.txt".to_string(),
-            "some/directory/a.txt".to_string(),
-            "some/directory/b.txt".to_string(),
-            "some/directory/nested/c.txt".to_string(),
-            "some/else/file.txt".to_string(),
-        ];
-        assert_eq!(
-            paths_in_directory(&sorted, "some/directory"),
-            vec![
-                "some/directory/a.txt",
-                "some/directory/b.txt",
-                "some/directory/nested/c.txt"
-            ]
-        );
-
-        let unsorted = vec![
-            "some/directory/b.txt".to_string(),
-            "other/file.txt".to_string(),
-            "some/directory/nested/c.txt".to_string(),
-            "some/directory/a.txt".to_string(),
-        ];
-        assert_eq!(
-            paths_in_directory(&unsorted, "some/directory"),
-            vec![
-                "some/directory/b.txt",
-                "some/directory/nested/c.txt",
-                "some/directory/a.txt"
-            ]
-        );
+    fn found_files_are_listed_once_with_both_matches_first() {
+        let snippet = |text: &str| {
+            vec![SnippetPart {
+                is_match: true,
+                text: text.to_string(),
+            }]
+        };
+        let found = SearchResults {
+            names: vec![file("a/walrus.txt"), file("walrus.pdf")],
+            contents: vec![
+                ContentMatch {
+                    file: file("notes.txt"),
+                    snippet: snippet("walrus"),
+                },
+                ContentMatch {
+                    file: file("walrus.pdf"),
+                    snippet: snippet("Walrus"),
+                },
+            ],
+        };
+        let results = SearchResult::merge("walrus", found);
+        let paths = results
+            .iter()
+            .map(|result| result.file.rel_path.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(paths, ["walrus.pdf", "a/walrus.txt", "notes.txt"]);
+        assert_eq!(results[0].snippet[0].text, "Walrus");
+        assert!(results[1].snippet.is_empty());
+        assert!(results[2].name.iter().all(|part| !part.is_match));
+        assert_eq!(results[0].parent, "");
+        assert_eq!(results[1].parent, "a");
     }
 }

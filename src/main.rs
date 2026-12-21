@@ -60,8 +60,39 @@ fn setup_tracing() {
         .init();
 }
 
+/// Indexes files for searching, looking for changes made by other programs every
+/// `GIRAFFEPATH_INDEX_INTERVAL` seconds. 0 disables indexing.
+fn start_indexer(homes: &mut models::home::Homes) {
+    let interval = env_or("GIRAFFEPATH_INDEX_INTERVAL", "900")
+        .parse::<u32>()
+        .expect("GIRAFFEPATH_INDEX_INTERVAL= must be a number of seconds");
+    if interval == 0 {
+        tracing::info!("File indexing is disabled");
+        return;
+    }
+    let interval = std::time::Duration::from_secs(interval.into());
+    match models::home::Extractor::this_program() {
+        Ok(extractor) => homes.start_indexer(extractor, interval),
+        Err(err) => tracing::error!(%err, "Unable to index files for searching"),
+    }
+}
+
+fn main() {
+    // The indexer runs this program again for each file it extracts text from.
+    let mut args = std::env::args().skip(1);
+    if args.next().as_deref() == Some(models::home::EXTRACT_COMMAND) {
+        let mime = args.next().unwrap_or_default();
+        if let Err(err) = models::home::run_extract_command(&mime) {
+            eprintln!("Unable to extract: {err}");
+            std::process::exit(1);
+        }
+        return;
+    }
+    serve();
+}
+
 #[tokio::main]
-async fn main() {
+async fn serve() {
     dotenv::dotenv().ok();
     setup_tracing();
 
@@ -86,7 +117,8 @@ async fn main() {
         .await
         .unwrap_or_else(|err| panic!("Failed to create OAuth client: {err}"));
 
-    let homes = models::home::Homes::new(&root_dir, &data_dir);
+    let mut homes = models::home::Homes::new(&root_dir, &data_dir);
+    start_indexer(&mut homes);
     let state = AppState {
         credentials: models::credentials::CredentialStore::new(root_dir),
         homes,

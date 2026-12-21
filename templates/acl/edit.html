@@ -8,7 +8,8 @@
       These rules can only narrow what the
       <a href="/{{ username | urlencode }}/account/acl/base">base ACL</a> already allows.
       A pattern also covers everything below a matching directory.
-      The pattern must start with <code>/</code> and is relative to your home directory. Paths without a
+      The pattern must start with <code>/</code>, relative to your home directory, or with <code>**/</code> to match
+      at any depth. Paths without a
       matching rule are denied.
     </p>
     <details>
@@ -20,6 +21,8 @@
         <dd>Read only. List directories and download files, but not change anything.</dd>
         <dt><code>rw</code></dt>
         <dd>Write. Upload, create, rename and delete. Includes read access.</dd>
+        <dt><code>i</code>, <code>-i</code></dt>
+        <dd>Index or do not index for search. Only has an effect in the base ACL.</dd>
         <dt><code>#</code></dt>
         <dd>Blank lines and lines starting with <code>#</code> are ignored.</dd>
         <dt><code>*</code></dt>

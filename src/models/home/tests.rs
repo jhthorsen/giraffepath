@@ -2,6 +2,8 @@ use super::*;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 
+mod indexing;
+
 /// A temporary root with the home directory of `alice`.
 struct Fixture {
     dir: PathBuf,

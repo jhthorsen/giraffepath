@@ -11,6 +11,7 @@
 
 - Build with `cargo build --edition 2024` and run tests with `cargo test --edition 2024`.
 - After Rust changes, run `cargo fmt --edition 2024` and `cargo clippy --all-targets --edition 2024`.
+- Building needs `DATABASE_URL=sqlite:<path>` in `.env` or the environment, for the sqlx macros; create its tables with `contrib/sqlx-schema`.
 - The application loads `.env` files. Set `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, `OIDC_DISCOVERY_URL`, and `OIDC_REDIRECT_URL` to run it.
 - `HOST` defaults to `127.0.0.1`, `PORT` defaults to `3000`, `GIRAFFEPATH_DATA_DIR` (sessions) defaults to `~/.local/share/giraffepath`, and `GIRAFFEPATH_ROOT` defaults to `/home`. Each served user's credentials and ACLs live in `$GIRAFFEPATH_ROOT/<username>/.config/giraffepath`.
 
@@ -18,7 +19,10 @@
 
 - Keep filesystem operations on served home directories in `src/models/home/`. Handlers call `app.homes.open(username, connection_id)` with a username from the path that was verified against the session, WebDAV credentials or office grant, then go through `UserHome`, which applies ACLs and protected-path checks before calling `ops.rs` or `streams.rs`.
 - Keep the resolved home directory internal to the home model. Do not expose it through `UserHome` or build absolute paths in handlers.
-- The data directory (sessions) and each served user's `.config/giraffepath` (credentials, ACLs) must stay unreachable through the browser and WebDAV, including through symlinks.
+- The data directory (sessions) and each served user's `.config/giraffepath` (credentials, ACLs) and `.cache/giraffepath` (search database, holding the text of the user's files) must stay unreachable through the browser and WebDAV, including through symlinks.
+- `UserHome` methods that change files must call `notify`, so the search index is updated. Increase `VERSION` in `index.rs` when the schema or text extraction changes; the database is then rebuilt.
+- The search database uses sqlx. Use the checked macros (`sqlx::query!` and friends) for fixed SQL; they are checked at build time against the SQLite database of `DATABASE_URL` in `.env`. Its schema is `src/models/home/schema.sql`. After changing it, run `contrib/sqlx-schema` (needs `sqlite3`) to update the tables in that database.
+- Only parse documents in the `giraffepath extract` child process, never in the server process.
 
 ## Testing conventions
 

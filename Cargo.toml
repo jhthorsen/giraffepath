@@ -29,7 +29,7 @@ reqwest = { version = "0.12.28", features = ["json"] }
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.150"
 time = "0.3.47"
-tokio = { version = "1.52.3", features = ["fs", "io-util", "macros", "process", "rt-multi-thread", "sync"] }
+tokio = { version = "1.52.3", features = ["fs", "io-util", "macros", "process", "rt-multi-thread", "sync", "time"] }
 tower = "0.5.3"
 tower-http = { version = "0.6.11", features = ["fs", "trace"] }
 async-trait = "0.1"
@@ -42,3 +42,11 @@ jsonwebtoken = "9"
 libc = "0.2"
 sha2 = "0.10"
 chardetng = "1"
+omniparse = "0.6.8"
+ignore = "0.4.35"
+sqlx = { version = "0.9.1", default-features = false, features = ["macros", "runtime-tokio", "sqlite"] }
+
+[profile.release.build-override]
+# Stripping leaves sqlx's macro library unloadable on macOS ("mis-aligned LINKEDIT
+# string pool"). This only applies to build scripts and macros, not to the program.
+strip = "none"

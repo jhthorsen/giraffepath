@@ -1,0 +1,8 @@
+#!/bin/sh
+# Measures scanning, indexing and searching a home with many files, in release mode.
+# The number of files can be given as the first argument (default 100000); every fifth
+# is a text document of about 20 KB.
+set -eu
+cd "$(dirname "$0")/.."
+GIRAFFEPATH_BENCH_FILES="${1:-100000}" \
+  cargo test --release benchmark_search -- --ignored --nocapture --test-threads 1

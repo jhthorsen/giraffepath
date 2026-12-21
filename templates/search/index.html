@@ -17,21 +17,27 @@
   <form class="browser-search" action="/{{ username | urlencode }}/search" method="get">
     <input type="hidden" name="limit" value="{{ limit }}">
     <fieldset role="search">
-      <input type="search" name="q" value="{{ query }}" placeholder="Search indexed files…"
-        aria-label="File name fuzzy query">
+      <input type="search" name="q" value="{{ query }}" placeholder="Search names and contents…"
+        aria-label="File name or content query">
       <input type="text" name="directory" value="{{ directory }}" placeholder="Search from /"
         aria-label="Base directory" style="max-width:14em">
       <button type="submit">Search</button>
     </fieldset>
   </form>
   <section class="browser-files" aria-label="Search results">
-    {% if query.is_empty() %}
+    {% if query.trim().is_empty() %}
     <p class="placeholder search-empty">Enter a query to find files in the selected directory.</p>
     {% else if results.is_empty() %}
+    {% match pending %}
+    {% when None %}
+    <p class="placeholder search-empty">The files have not been indexed yet.</p>
+    {% when Some(0) %}
     <p class="placeholder">No matching indexed files.</p>
+    {% when Some(count) %}
+    <p class="placeholder" role="status">No matching indexed files, but {{ count }} files are waiting to be indexed.</p>
+    {% endmatch %}
     {% else %}
-    <table class="search-results browser-page-files">
-      <caption class="offscreen">Search results for {{ query }}</caption>
+    <table class="search-results browser-page-files" aria-label="Search results">
       <thead>
         <tr>
           <th scope="col" class="file-icon"><span class="offscreen">Type</span></th>
@@ -51,10 +57,13 @@
           </td>
           <td class="name">
             <a href="/{{ username | urlencode }}/{% if result.file.is_dir %}browse{% else %}blob{% endif %}/{{ result.file.rel_path | urlencode }}"
-              title="{{ result.file.name }}">{{ result.file.name }}</a>
+              title="{{ result.file.name }}">{% for part in result.name %}{% if part.is_match %}<mark>{{ part.text }}</mark>{% else %}{{ part.text }}{% endif %}{% endfor %}</a>
             {% if !result.parent.is_empty() %}
             <a href="/{{ username | urlencode }}/browse/{{ result.parent | urlencode }}" class="directory">{{
               result.parent }}</a>
+            {% endif %}
+            {% if !result.snippet.is_empty() %}
+            <p class="snippet">{% for part in result.snippet %}{% if part.is_match %}<mark>{{ part.text }}</mark>{% else %}{{ part.text }}{% endif %}{% endfor %}</p>
             {% endif %}
           </td>
           <td class="size">{{ result.file.size_human() }}</td>

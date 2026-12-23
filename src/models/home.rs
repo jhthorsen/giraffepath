@@ -66,6 +66,8 @@ pub const USER_DATA_DIR: &str = ".config/giraffepath";
 /// owned by the process user.
 #[derive(Clone)]
 pub struct Homes {
+    /// Whether ACLs can give access to hidden files and directories directly in a home.
+    allow_hidden: bool,
     changes: ChangeSender,
     /// The process data directory, which holds the sessions.
     data_dir: PathBuf,
@@ -75,9 +77,11 @@ pub struct Homes {
 impl Homes {
     /// Serves the home directories in `root`. Paths inside `data_dir` and each user's
     /// `USER_DATA_DIR` and `INDEX_DIR` are never accessible, even through symlinks, and their ancestors
-    /// cannot be moved or copied.
-    pub fn new(root: &Path, data_dir: &Path) -> Self {
+    /// cannot be moved or copied. Without `allow_hidden`, neither is anything else hidden
+    /// directly in a home directory, such as `.bashrc` or `.ssh`.
+    pub fn new(root: &Path, data_dir: &Path, allow_hidden: bool) -> Self {
         Self {
+            allow_hidden,
             changes: ChangeSender::default(),
             data_dir: resolve_existing(data_dir),
             root: resolve_existing(root),
@@ -88,7 +92,9 @@ impl Homes {
     /// "app_<id>").
     pub fn open(&self, username: &str, connection_id: &str) -> Result<UserHome> {
         let home = user_home(self.root.as_path(), username)?;
-        let acl = Acl::read_for_connection(&home.join(USER_DATA_DIR).join("acl"), connection_id)?;
+        let mut acl =
+            Acl::read_for_connection(&home.join(USER_DATA_DIR).join("acl"), connection_id)?;
+        acl.set_allow_hidden(self.allow_hidden);
         Ok(UserHome {
             acl,
             app_data_dir: self.data_dir.clone(),
@@ -148,9 +154,14 @@ impl UserHome {
         &self.acl
     }
 
-    /// Whether the ACL grants `level` for `rel_path` and the path is not protected.
+    /// Whether the ACL grants `level` for `rel_path`, and also for the path in the home
+    /// directory that symlinks lead to, and the path is not protected.
     pub fn can_access(&self, rel_path: &Path, level: Access) -> bool {
-        self.acl.check(rel_path, level) && !self.is_protected(rel_path, false)
+        self.acl.check(rel_path, level)
+            && self
+                .resolve_in_home(rel_path)
+                .is_none_or(|resolved| self.acl.check(&resolved, level))
+            && !self.is_protected(rel_path, false)
     }
 
     /// Whether the listed entry can be opened: directories need `ReadDir`, files `ReadFile`.
@@ -489,13 +500,21 @@ impl UserHome {
         if let Some(to) = to {
             self.check_movable(to)?;
         }
+        // A parent directory may be a symlink, so the rules for its target apply as well.
+        let mut roots = Vec::new();
+        for root in std::iter::once(from).chain(to) {
+            roots.push(root.to_path_buf());
+            roots.extend(
+                self.resolve_in_home(root)
+                    .filter(|resolved| resolved != root),
+            );
+        }
         ops::visit_tree(&self.home, from, &mut |path| {
             let below = path.strip_prefix(from).unwrap_or(path);
-            let new_path = to.map(|to| to.join(below));
-            for path in std::iter::once(path).chain(new_path.as_deref()) {
+            for path in roots.iter().map(|root| root.join(below)) {
                 // Symlinks are not followed, so `check_movable` has found any protected path.
-                if !self.acl.check(path, Access::Write) {
-                    return Err(acl_error(path, Access::Write));
+                if !self.acl.check(&path, Access::Write) {
+                    return Err(acl_error(&path, Access::Write));
                 }
             }
             Ok(())
@@ -526,6 +545,13 @@ impl UserHome {
             resolve_existing(&self.home.join(USER_DATA_DIR)),
             resolve_existing(&self.home.join(index::INDEX_DIR)),
         ]
+    }
+
+    /// Where `rel_path` leads after following symlinks, relative to the home directory, or
+    /// `None` when that is outside it.
+    fn resolve_in_home(&self, rel_path: &Path) -> Option<PathBuf> {
+        let resolved = resolve_existing(&self.home.join(rel_path));
+        Some(resolved.strip_prefix(&self.home).ok()?.to_path_buf())
     }
 
     /// Runs a blocking filesystem operation on the home directory.

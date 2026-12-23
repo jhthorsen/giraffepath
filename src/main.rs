@@ -123,7 +123,11 @@ async fn serve() {
         .await
         .unwrap_or_else(|err| panic!("Failed to create OAuth client: {err}"));
 
-    let mut homes = models::home::Homes::new(&root_dir, &data_dir);
+    let allow_hidden = matches!(
+        env_or("GIRAFFEPATH_ALLOW_HIDDEN", "false").as_str(),
+        "1" | "true"
+    );
+    let mut homes = models::home::Homes::new(&root_dir, &data_dir, allow_hidden);
     start_indexer(&mut homes);
     let state = AppState {
         credentials: models::credentials::CredentialStore::new(root_dir),

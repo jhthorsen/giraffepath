@@ -392,8 +392,27 @@ async fn index_rules_include_and_exclude_files() {
 }
 
 #[tokio::test]
+async fn hidden_entries_in_home_are_not_indexed() {
+    let mut test = TestIndexer::new("rw /**\ni /.notes.txt\ni /.docs\n");
+    test.write(".notes.txt", "walrus");
+    test.write(".docs/a.txt", "walrus");
+    test.scan().await;
+    assert!(content_paths(&test.search("walrus").await).is_empty());
+
+    test.fixture.homes.allow_hidden = true;
+    test.scan().await;
+    let paths = [".docs/a.txt", ".notes.txt"];
+    assert_eq!(content_paths(&test.search("walrus").await), paths);
+
+    // Files that were indexed before are not shown either.
+    test.fixture.homes.allow_hidden = false;
+    assert!(content_paths(&test.search("walrus").await).is_empty());
+}
+
+#[tokio::test]
 async fn index_is_unreachable_even_with_full_access() {
-    let test = TestIndexer::new("rw /**\n");
+    let mut test = TestIndexer::new("rw /**\n");
+    test.fixture.homes.allow_hidden = true;
     test.write("a.txt", "walrus");
     test.scan().await;
     std::os::unix::fs::symlink(
@@ -486,7 +505,7 @@ async fn scans_find_outside_changes_and_skip_unchanged_files() {
     test.write("same.pdf", "walrus");
     test.write("changed.txt", "walrus");
     test.write("removed.txt", "walrus");
-    test.write(".hidden.txt", "walrus");
+    test.write("project/.hidden.txt", "walrus");
     test.write("project/.gitignore", "build\n");
     test.write("project/build/out.txt", "walrus");
     std::os::unix::fs::symlink("same.pdf", test.fixture.path("link.pdf")).unwrap();
@@ -511,7 +530,7 @@ async fn scans_find_outside_changes_and_skip_unchanged_files() {
 
     // The same rules apply when only one path is scanned.
     test.run(async |indexer, home| {
-        for path in ["project/build/new.txt", "link.pdf", ".hidden.txt"] {
+        for path in ["project/build/new.txt", "link.pdf", "project/.hidden.txt"] {
             indexer
                 .apply(home, &Change::Changed(path.into()))
                 .await

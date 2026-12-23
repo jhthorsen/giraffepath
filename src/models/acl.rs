@@ -124,6 +124,8 @@ struct IndexRule {
 
 #[derive(Clone, Debug, Default)]
 pub struct Acl {
+    /// Whether rules can give access to hidden files and directories directly in the home.
+    allow_hidden: bool,
     /// Rules this ACL can never exceed, from `base.acl`.
     base: Vec<Rule>,
     /// What to index for search, from `base.acl`.
@@ -143,9 +145,11 @@ impl Acl {
             .map(|rule| rule.is_indexed)
     }
 
-    /// Returns `true` if both this ACL and its base ACL permit `required` for `rel_path`.
+    /// Returns `true` if both this ACL and its base ACL permit `required` for `rel_path`, and
+    /// it is not hidden in the home directory.
     pub fn check(&self, rel_path: &Path, required: Access) -> bool {
-        find_access(&self.rules, rel_path).check(required)
+        !self.denies_hidden(rel_path)
+            && find_access(&self.rules, rel_path).check(required)
             && find_access(&self.base, rel_path).check(required)
     }
 
@@ -159,6 +163,9 @@ impl Acl {
     /// Whether a file at or below `dir` may be readable. Never misses one, but may be wrong
     /// about patterns with wildcards.
     pub fn may_contain_readable(&self, dir: &Path) -> bool {
+        if self.denies_hidden(dir) {
+            return false;
+        }
         [&self.base, &self.rules].into_iter().all(|rules| {
             let rules = rules.iter();
             may_contain(
@@ -209,6 +216,7 @@ impl Acl {
         }
 
         Self {
+            allow_hidden: false,
             base: rules.clone(),
             index_rules,
             rules,
@@ -242,6 +250,12 @@ impl Acl {
             }
             Err(err) => Err(err),
         }
+    }
+
+    /// Lets the rules decide about hidden files and directories directly in the home
+    /// directory, which are denied otherwise.
+    pub fn set_allow_hidden(&mut self, allow_hidden: bool) {
+        self.allow_hidden = allow_hidden;
     }
 
     /// Strictly validates ACL text, returning one message per problem line.
@@ -281,6 +295,12 @@ impl Acl {
         } else {
             Err(errors)
         }
+    }
+
+    /// Whether `rel_path` is, or is inside, a hidden entry directly in the home directory that
+    /// no rule can give access to.
+    fn denies_hidden(&self, rel_path: &Path) -> bool {
+        !self.allow_hidden && normalize(rel_path).starts_with('.')
     }
 
     #[cfg(test)]
@@ -502,6 +522,22 @@ r /Videos
         assert_eq!(acl.find_rule(Path::new(".ssh")), Access::Deny);
         assert_eq!(acl.find_rule(Path::new(".config")), Access::Deny);
         assert_eq!(acl.find_rule(Path::new(".local")), Access::Deny);
+    }
+
+    #[test]
+    fn test_hidden_in_home_is_denied() {
+        let mut acl = Acl::parse_rules(b"rw /**\nrw /.bashrc\n- /.ssh\n");
+        for path in [".bashrc", "/.bashrc", ".config/app/x", ".ssh/id"] {
+            assert!(!acl.check(Path::new(path), Access::ReadFile), "{path}");
+            assert!(!acl.may_contain_readable(Path::new(path)), "{path}");
+        }
+        assert!(acl.check(Path::new(""), Access::ReadDir));
+        assert!(acl.check(Path::new("Public/.bashrc"), Access::WriteFile));
+
+        acl.set_allow_hidden(true);
+        assert!(acl.check(Path::new(".bashrc"), Access::WriteFile));
+        assert!(acl.check(Path::new(".config/app/x"), Access::WriteFile));
+        assert!(!acl.check(Path::new(".ssh/id"), Access::ReadFile));
     }
 
     #[test]

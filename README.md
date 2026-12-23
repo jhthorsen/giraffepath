@@ -78,10 +78,13 @@ GiraffePath reads its settings from the environment and from a `.env` file in th
 | `GIRAFFEPATH_DATA_DIR` | `~/.local/share/giraffepath` | Session files. |
 | `HOST`, `PORT` | `127.0.0.1`, `3000` | Listen address. |
 | `SECURE_SESSION` | `true` | Send the session cookie only over HTTPS. |
+| `GIRAFFEPATH_ALLOW_HIDDEN` | `false` | Let ACLs give access to hidden files and directories directly in the home, such as `~/.bashrc`. See [WebDAV credentials](#webdav-credentials). |
 | `GIRAFFEPATH_INDEX_INTERVAL` | `900` | Seconds between scans for files changed by other programs; `0` disables indexing. See [Search](#search). |
 | `GIRAFFEPATH_MAX_UPLOAD_BYTES` | `1000000000` | Maximum size of browser and WebDAV uploads. |
 
 The served directory is `$GIRAFFEPATH_ROOT/<username>`, including symlinks out of it, so GiraffePath can reach anything the Unix user can. ACLs then limit what the browser and each WebDAV credential can do.
+
+When a symlink leads to another place in the same home directory, the ACL must allow both the link and its target. A link to something denied or read-only can therefore not be changed, moved or trashed either. For a symlink out of the home directory, only the path of the link counts.
 
 ### User mapping
 
@@ -164,7 +167,9 @@ Configure your client with:
 - Basic Auth username: the connection ID, **not** the account username
 - Basic Auth password: the generated app password
 
-ACLs are stored in `~/.config/giraffepath/acl/` of the served home. Browser access uses `base.acl`, and each credential uses `app_{connection_id}.acl`, which can only narrow `base.acl`. App ACLs can be edited from the account page; `base.acl` is view-only there. A missing ACL is created on first use with the default rules: read and write for `/Desktop`, `/Downloads` and `/Public`, read-only for `/Documents`, `/Music`, `/Pictures` and `/Videos`, and no access to anything else. Common places for secrets (`.ssh`, `.gnupg`, `.aws`, `.env` and `.env.*`) are denied at any depth, also inside those directories. The default rules also keep caches, dependencies and build output out of [search](#search). A directory containing something that is denied or read-only cannot be moved, copied or trashed, and nothing can be moved or copied to where the rules do not allow writing. Patterns start with `/`, or with `**/` to match at any depth. ACL changes apply to the next request. Deleting a credential revokes its password for new requests and removes its ACL file; a request already in progress may finish. To replace a password without downtime, create another credential, configure its ACL and update your client before deleting the old credential.
+ACLs are stored in `~/.config/giraffepath/acl/` of the served home. Browser access uses `base.acl`, and each credential uses `app_{connection_id}.acl`, which can only narrow `base.acl`. App ACLs can be edited from the account page; `base.acl` is view-only there. A missing ACL is created on first use with the default rules: read and write for `/Desktop`, `/Downloads` and `/Public`, read-only for `/Documents`, `/Music`, `/Pictures` and `/Videos`, and no access to anything else. Hidden files and directories directly in the home directory, such as `~/.bashrc`, `~/.ssh` and `~/.config`, are always denied, whatever the rules say: being able to change them often means being able to run commands as the user. Set `GIRAFFEPATH_ALLOW_HIDDEN=true` to let the rules decide about them as well. Hidden files in other directories follow the rules.
+
+Common places for secrets (`.ssh`, `.gnupg`, `.aws`, `.env` and `.env.*`) are denied at any depth, also inside those directories. The default rules also keep caches, dependencies and build output out of [search](#search). A directory containing something that is denied or read-only cannot be moved, copied or trashed, and nothing can be moved or copied to where the rules do not allow writing. Patterns start with `/`, or with `**/` to match at any depth. ACL changes apply to the next request. Deleting a credential revokes its password for new requests and removes its ACL file; a request already in progress may finish. To replace a password without downtime, create another credential, configure its ACL and update your client before deleting the old credential.
 
 Credential metadata and hashes are stored in `~/.config/giraffepath/app_credentials` of the served home, one `created_at:connection_id:password_hash` record per line (dates use `YYYY-MM-DD`), with mode `0600` and atomic replacement. Credentials are loaded into memory on first access, not at startup. Manage credentials through the Account page; do not edit these files by hand or run multiple application processes against the same credential store.
 

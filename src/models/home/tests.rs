@@ -25,7 +25,11 @@ impl Fixture {
         fs::create_dir_all(data_dir.join("acl")).unwrap();
         fs::write(data_dir.join("acl/base.acl"), base_acl).unwrap();
         fs::write(data_dir.join("secret"), "session").unwrap();
-        let homes = Homes::new(&root_dir, &root_dir.join("alice/.local/share/giraffepath"));
+        let homes = Homes::new(
+            &root_dir,
+            &root_dir.join("alice/.local/share/giraffepath"),
+            false,
+        );
         Self { dir, homes }
     }
 
@@ -35,6 +39,13 @@ impl Fixture {
 
     fn web(&self) -> UserHome {
         self.homes.open("alice", "web").unwrap()
+    }
+
+    /// Like `new`, but the ACL decides about hidden entries in the home directory.
+    fn with_hidden(base_acl: &str) -> Self {
+        let mut fixture = Self::new(base_acl);
+        fixture.homes.allow_hidden = true;
+        fixture
     }
 }
 
@@ -218,7 +229,7 @@ async fn copies_keep_symlinks_and_never_overwrite() {
 
 #[tokio::test]
 async fn data_dir_is_unreachable_even_with_full_access() {
-    let fixture = Fixture::new("rw /**\n");
+    let fixture = Fixture::with_hidden("rw /**\n");
     std::os::unix::fs::symlink(fixture.path(".config/giraffepath"), fixture.path("link")).unwrap();
     let home = fixture.web();
 
@@ -332,8 +343,62 @@ fn has_zip() -> bool {
 }
 
 #[tokio::test]
+async fn hidden_entries_in_home_are_unreachable() {
+    let acl = "rw /**\nrw /.bashrc\nrw /.ssh\n";
+    let fixture = Fixture::new(acl);
+    fs::create_dir_all(fixture.path(".ssh")).unwrap();
+    fs::create_dir_all(fixture.path("Public")).unwrap();
+    for file in [".bashrc", ".ssh/x", "Public/.bashrc", "a.txt"] {
+        fs::write(fixture.path(file), "old").unwrap();
+    }
+    let home = fixture.web();
+
+    for path in [".bashrc", ".ssh/x"].map(Path::new) {
+        assert!(home.read_small_file(path, 10).await.is_err(), "{path:?}");
+        assert!(home.read_file_stream(path, 0, None).await.is_err());
+        assert!(home.stat_entry(path).await.is_err(), "{path:?}");
+        assert!(home.write_file(path, b"new".to_vec()).await.is_err());
+        assert!(home.copy_to(path, Path::new("b")).await.is_err());
+        assert!(home.move_to(path, Path::new("b")).await.is_err());
+        assert!(home.send_to_trash(path).await.is_err(), "{path:?}");
+        assert_eq!(
+            fs::read_to_string(fixture.path("").join(path)).unwrap(),
+            "old"
+        );
+    }
+    let (file, profile) = (Path::new("a.txt"), Path::new(".profile"));
+    assert!(home.read_dir(Path::new(".ssh")).await.is_err());
+    assert!(home.create_file(profile, b"x".to_vec()).await.is_err());
+    assert!(home.make_dir(Path::new(".new"), 0o700).await.is_err());
+    assert!(home.move_to(file, profile).await.is_err());
+    assert!(home.copy_to(file, Path::new(".ssh")).await.is_err());
+    // Also when the final name comes from the source.
+    assert!(
+        home.move_to(Path::new("Public/.bashrc"), Path::new(""))
+            .await
+            .is_err()
+    );
+    assert!(!fixture.path(".profile").exists() && !fixture.path(".new").exists());
+
+    let nested = Path::new("Public/.bashrc");
+    home.write_file(nested, b"new".to_vec()).await.unwrap();
+    assert_eq!(home.read_small_file(nested, 10).await.unwrap().1, b"new");
+
+    let fixture = Fixture::with_hidden("rw /**\n- /.ssh\n");
+    let home = fixture.web();
+    home.write_file(Path::new(".bashrc"), b"x".to_vec())
+        .await
+        .unwrap();
+    assert!(
+        home.write_file(Path::new(".ssh/x"), b"x".to_vec())
+            .await
+            .is_err()
+    );
+}
+
+#[tokio::test]
 async fn moves_check_the_final_path() {
-    let fixture = Fixture::new("rw /**\n- /dir/secret\nr /new/sub\n");
+    let fixture = Fixture::with_hidden("rw /**\n- /dir/secret\nr /new/sub\n");
     for dir in ["dir", "secret", "other/sub", "caches/giraffepath"] {
         fs::create_dir_all(fixture.path(dir)).unwrap();
     }
@@ -441,7 +506,7 @@ async fn restricted_contents_keep_their_directory_in_place() {
 
 #[tokio::test]
 async fn sessions_are_unreachable_even_with_full_access() {
-    let fixture = Fixture::new("rw /**\n");
+    let fixture = Fixture::with_hidden("rw /**\n");
     let data_dir = fixture.path(".local/share/giraffepath");
     fs::create_dir_all(&data_dir).unwrap();
     fs::write(data_dir.join("session"), "secret").unwrap();
@@ -457,6 +522,70 @@ async fn sessions_are_unreachable_even_with_full_access() {
     }
     let moved = home.move_to(Path::new(".local"), Path::new("moved")).await;
     assert!(moved.is_err());
+}
+
+#[tokio::test]
+async fn symlinks_do_not_bypass_the_acl() {
+    let fixture = Fixture::new("rw /**\n- /private\n- /tree/a/denied\nr /readonly\n");
+    for dir in [
+        "Public",
+        "open",
+        "private",
+        "readonly",
+        "tree/a",
+        "../outside",
+    ] {
+        fs::create_dir_all(fixture.path(dir)).unwrap();
+        fs::write(fixture.path(dir).join("x"), "old").unwrap();
+    }
+    fs::write(fixture.path(".bashrc"), "old").unwrap();
+    fs::write(fixture.path("tree/a/denied"), "old").unwrap();
+    for (target, link) in [
+        ("..", "home"),
+        ("../.bashrc", "bashrc"),
+        ("../open", "open"),
+        ("../private", "private"),
+        ("../readonly", "readonly"),
+        ("../tree", "tree"),
+        ("../../outside", "outside"),
+    ] {
+        std::os::unix::fs::symlink(target, fixture.path("Public").join(link)).unwrap();
+    }
+    let home = fixture.web();
+
+    for path in ["home/.bashrc", "bashrc", "home/private/x", "private/x"] {
+        let path = &Path::new("Public").join(path);
+        assert!(home.read_small_file(path, 10).await.is_err(), "{path:?}");
+        assert!(home.write_file(path, b"new".to_vec()).await.is_err());
+        assert!(home.send_to_trash(path).await.is_err(), "{path:?}");
+    }
+    assert!(home.read_dir(Path::new("Public/private")).await.is_err());
+    let new = Path::new("Public/home/.profile");
+    assert!(home.write_file(new, b"new".to_vec()).await.is_err());
+    assert!(home.move_to(Path::new("open/x"), new).await.is_err());
+
+    let readonly = Path::new("Public/readonly/x");
+    assert_eq!(home.read_small_file(readonly, 10).await.unwrap().1, b"old");
+    assert!(home.write_file(readonly, b"new".to_vec()).await.is_err());
+
+    for path in ["Public/open/x", "Public/outside/x"].map(Path::new) {
+        home.write_file(path, b"new".to_vec()).await.unwrap();
+        assert_eq!(home.read_small_file(path, 10).await.unwrap().1, b"new");
+    }
+
+    // The denied file is found through the link to its parent directory.
+    let tree = Path::new("Public/tree/a");
+    assert!(home.copy_to(tree, Path::new("copy")).await.is_err());
+    assert!(home.move_to(tree, Path::new("moved")).await.is_err());
+    assert!(home.send_to_trash(tree).await.is_err());
+    assert!(fixture.path("tree/a/denied").exists());
+    assert!(!fixture.path("copy").exists());
+    // Would end up as tree/a/denied.
+    let denied = Path::new("Public/new");
+    fs::create_dir(fixture.path("Public/new")).unwrap();
+    fs::write(fixture.path("Public/new/denied"), "new").unwrap();
+    fs::rename(fixture.path("tree/a"), fixture.path("tree/b")).unwrap();
+    assert!(home.move_to(denied, tree).await.is_err());
 }
 
 #[tokio::test]

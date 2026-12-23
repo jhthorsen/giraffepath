@@ -17,7 +17,7 @@ impl AppState {
     /// An instance for `alice` serving a directory that does not exist.
     pub fn for_tests() -> Self {
         let root = std::path::PathBuf::from("unused-test-root");
-        let homes = Homes::new(&root, std::path::Path::new("unused-test-data"));
+        let homes = Homes::new(&root, std::path::Path::new("unused-test-data"), false);
         Self {
             credentials: CredentialStore::new(root),
             homes,

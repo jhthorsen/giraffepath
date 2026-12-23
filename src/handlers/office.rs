@@ -1,7 +1,8 @@
 use crate::app_state::Office;
 use crate::helpers::script_json;
 use crate::helpers::*;
-use crate::models::acl::{Access, Acl};
+use crate::models::acl::Access;
+use crate::models::home::UserHome;
 use axum::Json;
 use axum::body::Body;
 use axum::http::{HeaderMap, header};
@@ -256,7 +257,7 @@ pub async fn callback(
         .map_err(|err| bad_request(&err.to_string()))?;
 
     // Re-check both source and destination ACLs, including converted sibling files.
-    check_callback_acl(home.acl(), &grant.path, &save_path)?;
+    check_callback_acl(&home, &grant.path, &save_path)?;
 
     #[rustfmt::skip]
     let mut response = app.office.client.get(url).send().await
@@ -338,8 +339,7 @@ pub async fn editor(
         ));
     }
 
-    let acl = home.acl();
-    let editable = *can_edit && acl.check(FilePath::new(&file.rel_path), Access::WriteFile);
+    let editable = *can_edit && home.can_access(FilePath::new(&file.rel_path), Access::WriteFile);
 
     let key = document_key(&username, &file);
     let mut grant = Grant {
@@ -523,19 +523,19 @@ fn bad_request(message: &str) -> (StatusCode, Json<Value>) {
 /// Requires source read/write and destination write access before saving a callback document.
 #[rustfmt::skip]
 fn check_callback_acl(
-    acl: &Acl,
+    home: &UserHome,
     source: &str,
     destination: &str,
 ) -> Result<(), (StatusCode, Json<Value>)> {
     valid_path(FilePath::new(source)).map_err(|_| bad_request("Invalid source path"))?;
     valid_path(FilePath::new(destination)).map_err(|_| bad_request("Invalid destination path"))?;
-    if !acl.check(FilePath::new(source), Access::ReadFile) {
+    if !home.can_access(FilePath::new(source), Access::ReadFile) {
         return Err(bad_request("Source read access denied"));
     }
-    if !acl.check(FilePath::new(source), Access::WriteFile) {
+    if !home.can_access(FilePath::new(source), Access::WriteFile) {
         return Err(bad_request("Source write access denied"));
     }
-    if !acl.check(FilePath::new(destination), Access::WriteFile) {
+    if !home.can_access(FilePath::new(destination), Access::WriteFile) {
         return Err(bad_request("Destination write access denied"));
     }
     Ok(())

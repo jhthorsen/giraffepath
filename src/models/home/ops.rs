@@ -31,7 +31,14 @@ pub(super) fn check_upload_conflict(home: &Path, rel_path: &Path) -> Result<bool
     Ok(exists(&path))
 }
 
-pub(super) fn copy_to(home: &Path, from: &Path, to: &Path) -> Result<FileEntry> {
+/// Copies `from` to `to`, or into it if it is a directory. `check` is called with the source
+/// and the final path, relative to `home`, before anything is written.
+pub(super) fn copy_to(
+    home: &Path,
+    from: &Path,
+    to: &Path,
+    check: impl FnOnce(&Path, &Path) -> Result<()>,
+) -> Result<FileEntry> {
     let from_path = home.join(from);
     let to_path = home.join(to);
     let (parent, name) = if is_dir(&to_path) {
@@ -51,6 +58,7 @@ pub(super) fn copy_to(home: &Path, from: &Path, to: &Path) -> Result<FileEntry> 
         return Err(ioerr!(from_path, "Cannot copy a directory into itself"));
     }
 
+    check(from, relative_to(home, &candidate)?)?;
     copy_tree(&from_path, &candidate)?;
     stat_path(home, &candidate)
 }
@@ -90,7 +98,14 @@ pub(super) fn make_dir(home: &Path, rel_path: &Path, mode: u32) -> Result<()> {
         .map_err(|err| ioerr!(path, err))
 }
 
-pub(super) fn move_to(home: &Path, from: &Path, to: &Path) -> Result<FileEntry> {
+/// Moves `from` to `to`, or into it if it is a directory. `check` is called with the source
+/// and the final path, relative to `home`, before anything is moved.
+pub(super) fn move_to(
+    home: &Path,
+    from: &Path,
+    to: &Path,
+    check: impl FnOnce(&Path, &Path) -> Result<()>,
+) -> Result<FileEntry> {
     let from_path = home.join(from);
     let mut to_path = home.join(to);
     if is_dir(&to_path) {
@@ -98,8 +113,9 @@ pub(super) fn move_to(home: &Path, from: &Path, to: &Path) -> Result<FileEntry> 
     }
 
     if from_path != to_path {
+        let moved_to = relative_to(home, &to_path)?;
+        check(from, moved_to)?;
         move_path(&from_path, &to_path)?;
-        let moved_to = to_path.strip_prefix(home).unwrap_or(to);
         if let Err(error) = rewrite_bookmarks_for_move(home, from, moved_to) {
             tracing::warn!(%error, from = %from.display(), to = %moved_to.display(), "Could not update bookmarks after move");
         }
@@ -279,6 +295,32 @@ pub(super) fn stat(home: &Path, rel_path: &Path) -> Result<FileEntry> {
     stat_path(home, &home.join(rel_path))
 }
 
+/// Calls `visit` with the path, relative to `home`, of everything below `rel_path`, without
+/// following symlinks. Stops at the first error, also when a directory cannot be read.
+pub(super) fn visit_tree(
+    home: &Path,
+    rel_path: &Path,
+    visit: &mut impl FnMut(&Path) -> Result<()>,
+) -> Result<()> {
+    let path = home.join(rel_path);
+    let metadata = fs::symlink_metadata(&path).map_err(|err| ioerr!(path, err))?;
+    if !metadata.is_dir() {
+        return Ok(());
+    }
+    let mut pending = vec![rel_path.to_path_buf()];
+    while let Some(dir) = pending.pop() {
+        for entry in fs::read_dir(home.join(&dir)).map_err(|err| ioerr!(dir, err))? {
+            let entry = entry.map_err(|err| ioerr!(dir, err))?;
+            let path = dir.join(entry.file_name());
+            visit(&path)?;
+            if entry.file_type().map_err(|err| ioerr!(path, err))?.is_dir() {
+                pending.push(path);
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Atomically replaces `rel_path` with `content`, creating parent directories as needed.
 pub(super) fn write_file(home: &Path, rel_path: &Path, content: &[u8]) -> Result<()> {
     let path = home.join(rel_path);
@@ -422,6 +464,11 @@ fn read_trash_entry(home: &Path, info_path: &Path) -> Option<TrashInfo> {
     let metadata = fs::symlink_metadata(&file_path).ok()?;
     info.file = FileEntry::from_path_and_metadata(home, &file_path, &metadata).ok()?;
     Some(info)
+}
+
+fn relative_to<'a>(home: &Path, path: &'a Path) -> Result<&'a Path> {
+    path.strip_prefix(home)
+        .map_err(|_| ioerr!(path, "Path is outside of home"))
 }
 
 /// Removes a file, symlink or directory tree without following symlinks. Missing paths are fine.

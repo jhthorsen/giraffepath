@@ -176,7 +176,11 @@ impl UserHome {
         self.check_movable(&rel_path)?;
         self.check_access(&to, Access::Write)?;
         let file = self
-            .run(move |home| ops::copy_to(home, &rel_path, &to))
+            .run_checked(move |user, home| {
+                ops::copy_to(home, &rel_path, &to, |from, to| {
+                    user.check_tree(from, Some(to))
+                })
+            })
             .await?;
         self.notify(Change::Changed(PathBuf::from(&file.rel_path)));
         Ok(file)
@@ -246,7 +250,11 @@ impl UserHome {
         self.check_access(&to, Access::Write)?;
         let from = rel_path.clone();
         let file = self
-            .run(move |home| ops::move_to(home, &rel_path, &to))
+            .run_checked(move |user, home| {
+                ops::move_to(home, &rel_path, &to, |from, to| {
+                    user.check_tree(from, Some(to))
+                })
+            })
             .await?;
         let to = PathBuf::from(&file.rel_path);
         self.notify(Change::Moved { from, to });
@@ -341,7 +349,10 @@ impl UserHome {
         self.check_movable(&rel_path)?;
         let path = rel_path.clone();
         let info = self
-            .run(move |home| ops::send_to_trash(home, &rel_path))
+            .run_checked(move |user, home| {
+                user.check_tree(&rel_path, None)?;
+                ops::send_to_trash(home, &rel_path)
+            })
             .await?;
         self.notify(Change::Changed(path));
         Ok(info)
@@ -460,14 +471,35 @@ impl UserHome {
         }
     }
 
-    /// Checks that `rel_path` may be moved, copied or trashed as a whole, which is not
-    /// allowed when it contains a protected path.
+    /// Checks that `rel_path` itself may be moved, copied or trashed, which is not allowed
+    /// when it contains a protected path. `check_tree` checks the rest of its contents.
     fn check_movable(&self, rel_path: &Path) -> Result<()> {
         self.check_access(rel_path, Access::Write)?;
         if self.is_protected(rel_path, true) {
             return Err(acl_error(rel_path, Access::Write));
         }
         Ok(())
+    }
+
+    /// Checks that everything below `from` may be written, and also at its new place when it
+    /// ends up at the path `to`. ACL rules match paths, so a denied or read-only file could
+    /// otherwise become accessible by moving a directory containing it. Blocks on the
+    /// filesystem.
+    fn check_tree(&self, from: &Path, to: Option<&Path>) -> Result<()> {
+        if let Some(to) = to {
+            self.check_movable(to)?;
+        }
+        ops::visit_tree(&self.home, from, &mut |path| {
+            let below = path.strip_prefix(from).unwrap_or(path);
+            let new_path = to.map(|to| to.join(below));
+            for path in std::iter::once(path).chain(new_path.as_deref()) {
+                // Symlinks are not followed, so `check_movable` has found any protected path.
+                if !self.acl.check(path, Access::Write) {
+                    return Err(acl_error(path, Access::Write));
+                }
+            }
+            Ok(())
+        })
     }
 
     fn home(&self) -> &Path {
@@ -503,6 +535,15 @@ impl UserHome {
     ) -> Result<T> {
         let home = self.home.clone();
         blocking(move || operation(&home)).await
+    }
+
+    /// Like `run`, for operations that check access to what they find on the way.
+    async fn run_checked<T: Send + 'static>(
+        &self,
+        operation: impl FnOnce(&Self, &Path) -> Result<T> + Send + 'static,
+    ) -> Result<T> {
+        let user = self.clone();
+        blocking(move || operation(&user, &user.home)).await
     }
 }
 

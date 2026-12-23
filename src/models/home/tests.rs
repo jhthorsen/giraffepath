@@ -332,6 +332,26 @@ fn has_zip() -> bool {
 }
 
 #[tokio::test]
+async fn moves_check_the_final_path() {
+    let fixture = Fixture::new("rw /**\n- /dir/secret\nr /new/sub\n");
+    for dir in ["dir", "secret", "other/sub", "caches/giraffepath"] {
+        fs::create_dir_all(fixture.path(dir)).unwrap();
+    }
+    let home = fixture.web();
+
+    // Lands in dir/secret, new/sub and the directory of the search database.
+    for (from, to) in [("secret", "dir"), ("other", "new"), ("caches", ".cache")] {
+        let (from, to) = (Path::new(from), Path::new(to));
+        assert!(home.move_to(from, to).await.is_err(), "{from:?}");
+        assert!(home.copy_to(from, to).await.is_err(), "{from:?}");
+        assert!(home.home().join(from).exists(), "{from:?}");
+    }
+    assert!(!fixture.path("dir/secret").exists());
+    assert!(!fixture.path("new").exists());
+    assert!(!fixture.path(".cache").exists());
+}
+
+#[tokio::test]
 async fn moves_refuse_to_replace_and_update_bookmarks() {
     let fixture = Fixture::new("rw /**\n");
     fs::create_dir_all(fixture.path("docs")).unwrap();
@@ -380,6 +400,43 @@ async fn serves_owned_directories_under_root() {
             .unwrap()
             .starts_with(fixture.path(""))
     );
+}
+
+#[tokio::test]
+async fn restricted_contents_keep_their_directory_in_place() {
+    for rule in ["- /Public/a/b/private", "r /Public/a/b/private"] {
+        let fixture = Fixture::new("rw /Public\n");
+        fs::write(
+            fixture.path(".config/giraffepath/acl/app_phone.acl"),
+            format!("rw /Public\n{rule}\n"),
+        )
+        .unwrap();
+        fs::create_dir_all(fixture.path("Public/a/b/private")).unwrap();
+        fs::write(fixture.path("Public/a/b/private/x"), "x").unwrap();
+        fs::create_dir_all(fixture.path("Public/a/open")).unwrap();
+        // Only the link itself is moved, not what it leads to.
+        std::os::unix::fs::symlink("../b", fixture.path("Public/a/open/link")).unwrap();
+        let home = fixture.homes.open("alice", "app_phone").unwrap();
+
+        for dir in ["Public/a", "Public/a/b"] {
+            let (dir, to) = (Path::new(dir), Path::new("Public/moved"));
+            assert!(home.move_to(dir, to).await.is_err(), "{rule}");
+            assert!(home.copy_to(dir, to).await.is_err(), "{rule}");
+            assert!(home.send_to_trash(dir).await.is_err(), "{rule}");
+        }
+        assert!(fixture.path("Public/a/b/private/x").exists());
+        assert!(!fixture.path("Public/moved").exists());
+
+        home.move_to(Path::new("Public/a/open"), Path::new("Public/moved"))
+            .await
+            .unwrap();
+        // Without the rule, the whole directory can be moved.
+        let web = fixture.web();
+        web.move_to(Path::new("Public/a"), Path::new("Public/c"))
+            .await
+            .unwrap();
+        web.send_to_trash(Path::new("Public/c")).await.unwrap();
+    }
 }
 
 #[tokio::test]

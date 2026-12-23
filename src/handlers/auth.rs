@@ -8,6 +8,8 @@ const PKCE_SECRET: &str = "pkce_secret";
 const REDIRECT_TO: &str = "redirect_to";
 /// Separates the username from the token in the OAuth state. Not allowed in usernames.
 const STATE_SEPARATOR: char = ':';
+/// How long a sign-in can take. Anyone can start one, so its session must not be kept for long.
+const SIGN_IN_LIFETIME: time::Duration = time::Duration::minutes(10);
 
 #[derive(Debug, Deserialize)]
 pub struct CallbackQuery {
@@ -204,6 +206,10 @@ async fn start_sign_in(
         .set_pkce_challenge(pkce_challenge)
         .url();
 
+    // Applies to this request only: completing the sign-in saves the session with the
+    // expiry of the session layer.
+    session.set_expiry(Some(tower_sessions::Expiry::OnInactivity(SIGN_IN_LIFETIME)));
+
     // Cycle the session ID to prevent session fixation attacks.
     session
         .cycle_id()
@@ -273,6 +279,17 @@ mod tests {
             let uri = format!("/auth/callback?code=code&state={state}");
             let response = get(&router, &uri, None).await;
             assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{state}");
+        }
+    }
+
+    #[tokio::test]
+    async fn unfinished_sign_ins_expire_soon() {
+        for uri in ["/", "/alice/auth/login"] {
+            let response = get(&router(), uri, None).await;
+            let cookie = response.headers()[header::SET_COOKIE].to_str().unwrap();
+            let max_age = cookie.split("Max-Age=").nth(1).unwrap();
+            let max_age: i64 = max_age.split(';').next().unwrap().parse().unwrap();
+            assert!((1..=600).contains(&max_age), "{max_age}");
         }
     }
 

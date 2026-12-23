@@ -50,11 +50,17 @@ async fn listen(app: axum::Router) -> Result<(), std::io::Error> {
     axum::serve(listener, app).await
 }
 
+/// Describes a request in the log. The query is left out, since it can hold office tokens,
+/// sign-in codes and search terms.
+fn request_span<B>(request: &axum::http::Request<B>) -> tracing::Span {
+    tracing::info_span!("request", method = %request.method(), path = request.uri().path())
+}
+
 fn setup_tracing() {
     tracing_subscriber::registry()
         .with(
             tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| "giraffepath=debug,tower_http=debug,warn".into()),
+                .unwrap_or_else(|_| "giraffepath=info,tower_http=info,warn".into()),
         )
         .with(tracing_subscriber::fmt::layer())
         .init();
@@ -111,7 +117,7 @@ async fn serve() {
         .with_name("giraffepath")
         .with_same_site(tower_sessions::cookie::SameSite::Lax)
         .with_secure(matches!(env_or("SECURE_SESSION", "true").as_str(), "1" | "true"))
-        .with_expiry(tower_sessions::Expiry::OnInactivity(time::Duration::days(7)));
+        .with_expiry(tower_sessions::Expiry::OnInactivity(models::tower_sessions_file_store::SESSION_LIFETIME));
 
     let (oauth_client, userinfo_url) = oidc::build_client()
         .await
@@ -129,12 +135,59 @@ async fn serve() {
 
     let routes = handlers::routes(state)
         .layer(session_layer)
-        .layer(tower_http::trace::TraceLayer::new_for_http())
+        .layer(
+            tower_http::trace::TraceLayer::new_for_http()
+                .make_span_with(request_span)
+                .on_response(
+                    tower_http::trace::DefaultOnResponse::new().level(tracing::Level::INFO),
+                ),
+        )
         .layer(axum::middleware::from_fn(
             helpers::error_response_middleware,
+        ))
+        .layer(axum::middleware::from_fn(
+            helpers::security_headers_middleware,
         ));
 
     listen(routes)
         .await
         .expect("Should be able to start the server");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn logged_requests_do_not_contain_the_query() {
+        #[derive(Clone, Default)]
+        struct Log(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+
+        impl std::io::Write for Log {
+            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+                self.0.lock().unwrap().write(bytes)
+            }
+
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+
+        let log = Log::default();
+        let writer = log.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .with_writer(move || writer.clone())
+            .finish();
+        tracing::subscriber::with_default(subscriber, || {
+            let request = axum::http::Request::builder()
+                .uri("/office/file?token=secret")
+                .body(())
+                .unwrap();
+            request_span(&request).in_scope(|| tracing::info!("finished"));
+        });
+
+        let log = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
+        assert!(log.contains("/office/file"), "{log}");
+        assert!(!log.contains("secret"), "{log}");
+    }
 }

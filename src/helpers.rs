@@ -235,6 +235,26 @@ pub fn is_valid_username(username: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '@'))
 }
 
+/// Adds security headers to every response, except those the handler has set itself.
+pub async fn security_headers_middleware(
+    request: axum::http::Request<axum::body::Body>,
+    next: axum::middleware::Next,
+) -> Response {
+    let mut response = next.run(request).await;
+    for (name, value) in [
+        (header::REFERRER_POLICY, "same-origin"),
+        (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+        // The office preview is shown in a frame by GiraffePath itself.
+        (header::X_FRAME_OPTIONS, "SAMEORIGIN"),
+    ] {
+        response
+            .headers_mut()
+            .entry(name)
+            .or_insert(axum::http::HeaderValue::from_static(value));
+    }
+    response
+}
+
 pub fn valid_path(path: &std::path::Path) -> Result<(), ErrorTemplate> {
     if !path.as_os_str().is_empty()
         && path
@@ -434,5 +454,31 @@ mod tests {
                 .await
                 .is_ok()
         );
+    }
+
+    #[tokio::test]
+    async fn security_headers_keep_what_the_handler_set() {
+        use axum::{Router, body::Body, http::Request, routing::get};
+        use tower::ServiceExt;
+
+        let app = Router::new()
+            .route("/", get(|| async { "" }))
+            .route(
+                "/own",
+                get(|| async { ([(header::REFERRER_POLICY, "no-referrer")], "") }),
+            )
+            .layer(axum::middleware::from_fn(security_headers_middleware));
+        for (uri, referrer_policy) in [
+            ("/", "same-origin"),
+            ("/own", "no-referrer"),
+            ("/missing", "same-origin"),
+        ] {
+            let request = Request::builder().uri(uri).body(Body::empty()).unwrap();
+            let response = app.clone().oneshot(request).await.unwrap();
+            let headers = response.headers();
+            assert_eq!(headers[header::X_FRAME_OPTIONS], "SAMEORIGIN");
+            assert_eq!(headers[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
+            assert_eq!(headers[header::REFERRER_POLICY], referrer_policy, "{uri}");
+        }
     }
 }

@@ -59,7 +59,7 @@
     <p>{{ friendly }}</p>
 
     {% if status == StatusCode::UNAUTHORIZED %}
-    <p><a href="/auth/login">Log in</a></p>
+    <p><a href="/">Log in</a></p>
     {% else %}
     <!-- on:load is only fired if requested through batsignal.js -->
     <footer><a href="/" role="button" data-back-text="Back" on:load="el.textContent = el.dataset.backText"

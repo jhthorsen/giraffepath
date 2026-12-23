@@ -3,9 +3,8 @@
 #   systemctl enable --now giraffepath@alice
 #
 # /etc/giraffepath/giraffepath.env holds settings shared by all instances (OIDC_*, ...).
-# /etc/giraffepath/<user>.env holds per-instance settings, at least PORT= and
-# OIDC_REDIRECT_URL=. Make both readable only by root; systemd reads them before
-# switching to the user.
+# /etc/giraffepath/<user>.env holds per-instance settings, at least PORT=. Make both
+# readable only by root; systemd reads them before switching to the user.
 #
 # The instance runs as the user, so it serves /home/<user> (GIRAFFEPATH_ROOT=/home), the
 # only home directory that user owns, and only accepts sign-ins from the same OIDC user.

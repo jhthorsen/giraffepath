@@ -73,7 +73,7 @@ GiraffePath reads its settings from the environment and from a `.env` file in th
 | --- | --- | --- |
 | `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` | required | OAuth2 client credentials. |
 | `OIDC_DISCOVERY_URL` | required | The IdP's `/.well-known/openid-configuration` URL. |
-| `OIDC_REDIRECT_URL` | required | `https://<this instance>/auth/callback`. |
+| `OIDC_REDIRECT_URL` | required | `https://<host>/auth/callback`, shared by all instances on that host. |
 | `GIRAFFEPATH_ROOT` | `/home` | Directory holding the home directories; set it to `/Users` on macOS. See [User mapping](#user-mapping). |
 | `GIRAFFEPATH_DATA_DIR` | `~/.local/share/giraffepath` | Session files. |
 | `HOST`, `PORT` | `127.0.0.1`, `3000` | Listen address. |
@@ -103,7 +103,7 @@ sudo install -m 0644 contrib/systemd/giraffepath@.service /etc/systemd/system/
 sudo install -d -m 0755 /etc/giraffepath
 # Shared settings: OIDC_CLIENT_ID, OIDC_CLIENT_SECRET, OIDC_DISCOVERY_URL, ...
 sudoedit /etc/giraffepath/giraffepath.env
-# Per user: at least PORT= and OIDC_REDIRECT_URL=
+# Per user: at least PORT=, and GIRAFFEPATH_ROOT= if the home is not in /home
 sudoedit /etc/giraffepath/alice.env
 sudo systemctl daemon-reload
 sudo systemctl enable --now giraffepath@alice
@@ -111,7 +111,21 @@ sudo systemctl enable --now giraffepath@alice
 
 Keep both files readable only by root (`chmod 600`); systemd reads them before switching to the user. `giraffepath@alice` runs as `alice`, so it serves `/home/alice`, the only home directory `alice` owns, and only lets `alice` sign in.
 
-Give each instance its own hostname behind a TLS-terminating reverse proxy, such as `alice.files.example.com` → `127.0.0.1:3001`, and register each `https://<host>/auth/callback` as a redirect URL with the IdP. Browser cookies are scoped to a hostname, not a port, so instances that share a hostname would overwrite each other's session cookie.
+All instances can share one hostname behind a TLS-terminating reverse proxy that passes `/<username>/` on to that user's instance. Any instance can handle the remaining paths, such as `/`, `/auth/callback` and `/static/`. With Caddy, where `alice` has `PORT=3001` and `bob` has `PORT=3002`:
+
+```
+files.example.com {
+	@bob path /bob /bob/*
+	reverse_proxy @bob 127.0.0.1:3002
+	reverse_proxy 127.0.0.1:3001
+}
+```
+
+The instances use the same `OIDC_*` settings, so `https://files.example.com/auth/callback` is the only redirect URL to register with the IdP. A sign-in is passed on to the instance of the user it was started for, and signing in from `/` ends up at the user's own instance.
+
+The instances also share a session cookie, so a browser can only be signed in as one user at a time. To the browser they are the same site: a script injected through one instance could act on another one the browser is signed in to. Give users who do not trust each other separate hostnames, each with its own `OIDC_REDIRECT_URL`.
+
+If you use the office integration, set `GIRAFFEPATH_INTERNAL_URL` to a URL that reaches each instance directly, since `/office/file` and `/office/callback` do not name the user in the path.
 
 Directory downloads need Info-ZIP's `zip` command on the `PATH`. The archive only contains what the ACL lets the browser read; other files are left out without a warning. Symlinks and names with line breaks are also left out.
 

@@ -211,7 +211,10 @@ pub async fn get_username_from_session(
         let path = urlencoding::encode(uri.path());
         return Err(ErrorTemplate {
             friendly: "Session expired; please sign in".to_string(),
-            redirect: Some(format!("/auth/login?redirect_to={path}")),
+            redirect: Some(format!(
+                "/{}/auth/login?redirect_to={path}",
+                urlencoding::encode(username)
+            )),
             status: StatusCode::UNAUTHORIZED,
         });
     };

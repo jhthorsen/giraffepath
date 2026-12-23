@@ -182,6 +182,7 @@ impl UserHome {
         Ok(file)
     }
 
+    /// Streams a zip archive of what the connection may read in a directory.
     pub async fn create_directory_zip_stream(
         &self,
         rel_path: &Path,
@@ -192,8 +193,8 @@ impl UserHome {
             .map_err(|_| Error::Fs("Directory archive service is unavailable".into()))?;
         let rel_path = clean_path(rel_path);
         self.check_access(&rel_path, Access::ReadDir)?;
-        self.check_archive_contents(&rel_path).await?;
-        streams::create_directory_zip_stream(self.home(), &rel_path, permit).await
+        let contents = self.archive_contents(&rel_path).await?;
+        streams::create_directory_zip_stream(self.home(), &rel_path, &contents, permit).await
     }
 
     pub async fn create_file(&self, rel_path: &Path, content: Vec<u8>) -> Result<()> {
@@ -400,39 +401,63 @@ impl UserHome {
         Ok(outcome)
     }
 
-    fn check_access(&self, rel_path: &Path, level: Access) -> Result<()> {
-        if self.can_access(rel_path, level) {
-            Ok(())
-        } else {
-            Err(acl_error(rel_path, level))
-        }
-    }
-
-    /// Walks the directory to archive, enforcing the archive limits and file ACLs.
-    async fn check_archive_contents(&self, rel_path: &Path) -> Result<()> {
-        let mut pending = vec![rel_path.to_path_buf()];
-        let mut entries = 0usize;
+    /// Finds what the connection may read below the directory to archive, as paths relative
+    /// to it, enforcing the archive limits. Symlinks are left out, since zip cannot stream them.
+    async fn archive_contents(&self, rel_path: &Path) -> Result<Vec<PathBuf>> {
+        let mut contents = Vec::new();
+        let mut pending = vec![PathBuf::new()];
         let mut input_size = 0u64;
         while let Some(dir) = pending.pop() {
-            for file in self.read_dir(&dir).await? {
-                entries += 1;
-                if entries > MAX_ARCHIVE_ENTRIES {
+            let path = rel_path.join(&dir);
+            let entries = self
+                .run(move |home| ops::read_dir_metadata(home, &path))
+                .await?;
+            for (name, metadata) in entries {
+                let entry = dir.join(&name);
+                let level = if metadata.is_dir() {
+                    Access::ReadDir
+                } else if metadata.is_file() {
+                    Access::ReadFile
+                } else {
+                    // A symlink makes zip fail, and reading a FIFO could block forever.
+                    continue;
+                };
+                if !self.can_access(&rel_path.join(&entry), level) {
+                    continue;
+                }
+                // zip reads one name per line, so the rest could name a denied file.
+                if name.as_encoded_bytes().iter().any(|c| b"\r\n".contains(c)) {
+                    tracing::warn!(?entry, "Left a name with a line break out of an archive");
+                    continue;
+                }
+                if contents.len() >= MAX_ARCHIVE_ENTRIES {
                     return Err(Error::Fs("Directory archive exceeds 10,000 entries".into()));
                 }
-                if file.is_dir {
-                    pending.push(PathBuf::from(&file.rel_path));
+                if metadata.is_dir() {
+                    pending.push(entry.clone());
                 } else {
-                    self.check_access(Path::new(&file.rel_path), Access::ReadFile)?;
-                    input_size = input_size.saturating_add(file.size);
+                    input_size = input_size.saturating_add(metadata.len());
                     if input_size > MAX_ARCHIVE_INPUT_SIZE {
                         return Err(Error::Fs(
                             "Directory archive exceeds 1 GiB uncompressed".into(),
                         ));
                     }
                 }
+                contents.push(entry);
             }
         }
-        Ok(())
+        if contents.is_empty() {
+            return Err(Error::Fs("Directory has no files to download".into()));
+        }
+        Ok(contents)
+    }
+
+    fn check_access(&self, rel_path: &Path, level: Access) -> Result<()> {
+        if self.can_access(rel_path, level) {
+            Ok(())
+        } else {
+            Err(acl_error(rel_path, level))
+        }
     }
 
     /// Checks that `rel_path` may be moved, copied or trashed as a whole, which is not

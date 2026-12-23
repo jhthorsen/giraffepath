@@ -7,7 +7,7 @@ use super::bookmarks::rewrite_bookmarks_for_move;
 use crate::ioerr;
 use crate::models::{Error, FileEntry, TrashInfo};
 use askama::Template;
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::fs::{self, DirBuilder, File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
@@ -147,6 +147,21 @@ pub(super) fn read_dir(home: &Path, rel_path: &Path) -> Result<Vec<FileEntry>> {
             // Follow symlinks so linked directories are browsable, but still list broken links.
             let metadata = fs::metadata(&path).or_else(|_| entry.metadata()).ok()?;
             FileEntry::from_path_and_metadata(home, &path, &metadata).ok()
+        })
+        .collect())
+}
+
+/// Lists the names in a directory with their metadata, without following symlinks.
+pub(super) fn read_dir_metadata(
+    home: &Path,
+    rel_path: &Path,
+) -> Result<Vec<(OsString, fs::Metadata)>> {
+    let entries = fs::read_dir(home.join(rel_path)).map_err(|err| ioerr!(rel_path, err))?;
+    Ok(entries
+        .filter_map(|entry| {
+            let entry = entry.ok()?;
+            // Unlike `fs::metadata`, this does not follow symlinks.
+            Some((entry.file_name(), entry.metadata().ok()?))
         })
         .collect())
 }

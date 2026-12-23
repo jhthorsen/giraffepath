@@ -16,10 +16,12 @@ type ChunkSender = mpsc::Sender<Result<Vec<u8>>>;
 const CHUNK_SIZE: usize = 64 * 1024;
 const MAX_ARCHIVE_SIZE: u64 = 256 * 1024 * 1024;
 
-/// Streams a zip archive of `rel_path`, created by Info-ZIP's `zip` command.
+/// Streams a zip archive of `contents`, which are paths relative to the directory `rel_path`
+/// without line breaks. Created by Info-ZIP's `zip` command.
 pub(super) async fn create_directory_zip_stream(
     home: &Path,
     rel_path: &Path,
+    contents: &[PathBuf],
     permit: SemaphorePermit<'static>,
 ) -> Result<(FileEntry, ChunkReceiver)> {
     let path = home.join(rel_path);
@@ -31,17 +33,32 @@ pub(super) async fn create_directory_zip_stream(
     }
     let entry = FileEntry::from_path_and_metadata(home, &path, &metadata)?;
 
-    // Run zip from the selected directory so names with spaces are never
-    // interpreted as input patterns by Info-ZIP.
-    let child = Command::new("zip")
-        .args(["-r", "-q", "-1", "-y", "-", "."])
+    // The prefix keeps zip from reading "-" as standard input, or skipping leading spaces.
+    let mut names = Vec::new();
+    for name in contents {
+        names.extend_from_slice(b"./");
+        names.extend_from_slice(name.as_os_str().as_encoded_bytes());
+        names.push(b'\n');
+    }
+
+    // Without -r, only the listed names are added, and not everything in a directory. With
+    // -y, a file replaced by a symlink in the meantime is not followed.
+    let mut child = Command::new("zip")
+        .args(["-q", "-1", "-y", "-", "-@"])
         .current_dir(&path)
-        .stdin(Stdio::null())
+        .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true)
         .spawn()
         .map_err(|err| ioerr!(path, format!("Unable to run zip: {err}")))?;
+    let mut stdin = child
+        .stdin
+        .take()
+        .ok_or_else(|| ioerr!(path, "zip has no input"))?;
+    // Written in the background, since zip may fill its output before reading everything. If
+    // zip exits early, its status tells why.
+    tokio::spawn(async move { stdin.write_all(&names).await });
 
     let (chunks, receiver) = mpsc::channel(4);
     tokio::spawn(async move {

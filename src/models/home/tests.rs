@@ -66,6 +66,97 @@ async fn acl_limits_what_a_connection_can_do() {
     assert!(!fixture.path("Public/b.txt").exists());
 }
 
+/// The sorted names in the archive of `rel_path`, read from its central directory.
+async fn archived_names(home: &UserHome, rel_path: &str) -> Vec<String> {
+    let (_, chunks) = home
+        .create_directory_zip_stream(Path::new(rel_path))
+        .await
+        .unwrap();
+    let zip = collect(chunks).await;
+    let number = |at: usize| u16::from_le_bytes([zip[at], zip[at + 1]]) as usize;
+    let end = zip.len() - 22;
+    assert!(zip[end..].starts_with(b"PK\x05\x06"));
+    let mut at = number(end + 16) | number(end + 18) << 16;
+    let mut names = Vec::new();
+    for _ in 0..number(end + 10) {
+        assert!(zip[at..].starts_with(b"PK\x01\x02"));
+        let name = &zip[at + 46..at + 46 + number(at + 28)];
+        names.push(String::from_utf8(name.to_vec()).unwrap());
+        at += 46 + number(at + 28) + number(at + 30) + number(at + 32);
+    }
+    names.sort();
+    names
+}
+
+#[tokio::test]
+async fn archives_leave_out_denied_files() {
+    if !has_zip() {
+        return;
+    }
+    let fixture = Fixture::new("r /dir\n- **/.env\n- **/secret\nr /dir/secret/allowed.txt\n");
+    fs::create_dir_all(fixture.path("dir/secret")).unwrap();
+    fs::create_dir_all(fixture.path("dir/sub")).unwrap();
+    for file in ["a.txt", ".env", "secret/b.txt", "sub/.env", "sub/c.txt"] {
+        fs::write(fixture.path("dir").join(file), "x").unwrap();
+    }
+
+    assert_eq!(
+        archived_names(&fixture.web(), "dir").await,
+        ["a.txt", "sub/", "sub/c.txt"]
+    );
+}
+
+#[tokio::test]
+async fn archives_leave_out_symlinks() {
+    if !has_zip() {
+        return;
+    }
+    let fixture = Fixture::new("rw /**\n");
+    fs::create_dir_all(fixture.path("dir")).unwrap();
+    fs::create_dir_all(fixture.path("other")).unwrap();
+    fs::write(fixture.path("other/file.txt"), "x").unwrap();
+    fs::write(fixture.path("dir/a.txt"), "x").unwrap();
+    for (target, link) in [
+        ("../other", "dir/directory"),
+        ("../other/file.txt", "dir/file"),
+        ("missing", "dir/broken"),
+        ("../.config/giraffepath", "dir/protected"),
+    ] {
+        std::os::unix::fs::symlink(target, fixture.path(link)).unwrap();
+    }
+
+    assert_eq!(archived_names(&fixture.web(), "dir").await, ["a.txt"]);
+}
+
+#[tokio::test]
+async fn archives_support_unusual_names() {
+    if !has_zip() {
+        return;
+    }
+    let fixture = Fixture::new("r /dir\n- **/.env\n");
+    // Read line by line, the last name would add the denied file.
+    fs::create_dir_all(fixture.path("dir/x\n.")).unwrap();
+    let mut names = [" lead", "-", "-r", "@", "[a]*", "a\\b", "trail ", "日本語"];
+    names.sort();
+    for name in names.iter().chain(&[".env", "x\n./.env", "x\n./a"]) {
+        fs::write(fixture.path("dir").join(name), "x").unwrap();
+    }
+
+    assert_eq!(archived_names(&fixture.web(), "dir").await, names);
+}
+
+#[tokio::test]
+async fn archives_without_allowed_files_are_refused() {
+    let fixture = Fixture::new("r /dir\n- **/.env\n");
+    fs::create_dir_all(fixture.path("dir")).unwrap();
+    fs::write(fixture.path("dir/.env"), "x").unwrap();
+    let archive = fixture
+        .web()
+        .create_directory_zip_stream(Path::new("dir"))
+        .await;
+    assert!(archive.is_err());
+}
+
 #[tokio::test]
 async fn can_open_checks_files_and_directories() {
     let fixture = Fixture::new("r /Public\n- /Public/secret\n- /Public/secret.txt\n");
@@ -167,7 +258,7 @@ async fn data_dir_is_unreachable_even_with_full_access() {
     }
     assert!(home.make_dir(Path::new("link/new"), 0o700).await.is_err());
 
-    // Containing directories stay browsable but cannot be moved, copied, trashed or archived.
+    // Containing directories stay browsable but cannot be moved, copied or trashed.
     assert!(home.read_dir(Path::new(".config")).await.is_ok());
     assert!(
         home.move_to(Path::new(".config"), Path::new("moved"))
@@ -180,11 +271,11 @@ async fn data_dir_is_unreachable_even_with_full_access() {
             .is_err()
     );
     assert!(home.send_to_trash(Path::new(".config")).await.is_err());
-    assert!(
-        home.create_directory_zip_stream(Path::new(".config"))
-            .await
-            .is_err()
-    );
+    if has_zip() {
+        // Archives leave out the protected directory.
+        fs::write(fixture.path(".config/app.toml"), "x").unwrap();
+        assert_eq!(archived_names(&home, ".config").await, ["app.toml"]);
+    }
 
     assert_eq!(
         fs::read_to_string(fixture.path(".config/giraffepath/secret")).unwrap(),
@@ -196,12 +287,7 @@ async fn data_dir_is_unreachable_even_with_full_access() {
 
 #[tokio::test]
 async fn directory_archives_are_zip_files() {
-    if std::process::Command::new("zip")
-        .arg("-v")
-        .output()
-        .is_err()
-    {
-        eprintln!("Skipping test: zip is not installed");
+    if !has_zip() {
         return;
     }
     let fixture = Fixture::new("rw /**\n");
@@ -235,6 +321,14 @@ async fn downloads_stream_the_requested_range() {
         .unwrap();
     assert_eq!(collect(chunks).await, b"89");
     assert!(home.read_file_stream(Path::new(""), 0, None).await.is_err());
+}
+
+fn has_zip() -> bool {
+    let has_zip = std::process::Command::new("zip").arg("-v").output().is_ok();
+    if !has_zip {
+        eprintln!("Skipping test: zip is not installed");
+    }
+    has_zip
 }
 
 #[tokio::test]

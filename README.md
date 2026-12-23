@@ -91,7 +91,7 @@ An IdP user can sign in when `$GIRAFFEPATH_ROOT/<preferred_username>` is a direc
 
 ### Data directory
 
-`GIRAFFEPATH_DATA_DIR` holds the session files and is created with mode `0700` at startup. It must be private to one instance: never point several instances at the same directory. Each served home also has `~/.config/giraffepath`, holding that user's WebDAV credential hashes (`app_credentials`) and ACLs (`acl/`), and `~/.cache/giraffepath`, holding the search database. None of these directories are ever served. The browser and WebDAV cannot read, list or change anything in them, even through symlinks, and their parent directories cannot be moved, copied, trashed or downloaded as an archive.
+`GIRAFFEPATH_DATA_DIR` holds the session files and is created with mode `0700` at startup. It must be private to one instance: never point several instances at the same directory. Each served home also has `~/.config/giraffepath`, holding that user's WebDAV credential hashes (`app_credentials`) and ACLs (`acl/`), and `~/.cache/giraffepath`, holding the search database. None of these directories are ever served. The browser and WebDAV cannot read, list or change anything in them, even through symlinks, and their parent directories cannot be moved, copied or trashed. A downloaded archive of a parent directory leaves them out.
 
 ### Running one instance per user
 
@@ -113,7 +113,7 @@ Keep both files readable only by root (`chmod 600`); systemd reads them before s
 
 Give each instance its own hostname behind a TLS-terminating reverse proxy, such as `alice.files.example.com` → `127.0.0.1:3001`, and register each `https://<host>/auth/callback` as a redirect URL with the IdP. Browser cookies are scoped to a hostname, not a port, so instances that share a hostname would overwrite each other's session cookie.
 
-Directory downloads need Info-ZIP's `zip` command on the `PATH`.
+Directory downloads need Info-ZIP's `zip` command on the `PATH`. The archive only contains what the ACL lets the browser read; other files are left out without a warning. Symlinks and names with line breaks are also left out.
 
 ### Uploads
 
@@ -150,7 +150,7 @@ Configure your client with:
 - Basic Auth username: the connection ID, **not** the account username
 - Basic Auth password: the generated app password
 
-ACLs are stored in `~/.config/giraffepath/acl/` of the served home. Browser access uses `base.acl`, and each credential uses `app_{connection_id}.acl`, which can only narrow `base.acl`. App ACLs can be edited from the account page; `base.acl` is view-only there. A missing ACL is created on first use with the default rules: read and write for `/Desktop`, `/Downloads` and `/Public`, read-only for `/Documents`, `/Music` and `/Videos`, and no access to anything else. The default rules also keep caches, dependencies and build output out of [search](#search). Patterns start with `/`, or with `**/` to match at any depth. ACL changes apply to the next request. Deleting a credential revokes its password for new requests and removes its ACL file; a request already in progress may finish. To replace a password without downtime, create another credential, configure its ACL and update your client before deleting the old credential.
+ACLs are stored in `~/.config/giraffepath/acl/` of the served home. Browser access uses `base.acl`, and each credential uses `app_{connection_id}.acl`, which can only narrow `base.acl`. App ACLs can be edited from the account page; `base.acl` is view-only there. A missing ACL is created on first use with the default rules: read and write for `/Desktop`, `/Downloads` and `/Public`, read-only for `/Documents`, `/Music`, `/Pictures` and `/Videos`, and no access to anything else. Common places for secrets (`.ssh`, `.gnupg`, `.aws`, `.env` and `.env.*`) are denied at any depth, also inside those directories. The default rules also keep caches, dependencies and build output out of [search](#search). Patterns start with `/`, or with `**/` to match at any depth. ACL changes apply to the next request. Deleting a credential revokes its password for new requests and removes its ACL file; a request already in progress may finish. To replace a password without downtime, create another credential, configure its ACL and update your client before deleting the old credential.
 
 Credential metadata and hashes are stored in `~/.config/giraffepath/app_credentials` of the served home, one `created_at:connection_id:password_hash` record per line (dates use `YYYY-MM-DD`), with mode `0600` and atomic replacement. Credentials are loaded into memory on first access, not at startup. Manage credentials through the Account page; do not edit these files by hand or run multiple application processes against the same credential store.
 
@@ -177,6 +177,6 @@ GiraffePath maintains the index itself, in the SQLite database `~/.cache/giraffe
 i /Documents/website/node_modules
 ```
 
-A new `base.acl` leaves out common names such as `cache`, `node_modules`, `target`, `pkg`, `build`, `dist` and `vendor`. Names are case-sensitive. Remove a rule, or add an `i` rule below it, if you use such a name for something else; Go projects, for example, keep source code in `pkg`. An existing `base.acl` is never changed, so add the rules you want to it. A new `-i` rule hides files from search immediately, and other changes apply at the next scan. These rules have no effect in the ACL of a WebDAV credential.
+A new `base.acl` leaves out common names such as `cache`, `node_modules`, `target`, `pkg`, `build`, `dist`, `vendor`, `obj` and `coverage`. Names are case-sensitive. Remove a rule, or add an `i` rule below it, if you use such a name for something else; Go projects, for example, keep source code in `pkg`. An existing `base.acl` is never changed, so add the rules you want to it. A new `-i` rule hides files from search immediately, and other changes apply at the next scan. These rules have no effect in the ACL of a WebDAV credential.
 
 Documents are parsed one at a time in a separate low-priority process with a 30 second limit and, on Linux, a 1 GiB memory limit, so a damaged file cannot take down the server.

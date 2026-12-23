@@ -9,11 +9,18 @@ rw /Desktop
 r /Documents
 rw /Downloads
 r /Music
-# r /Pictures
+r /Pictures
 rw /Public
 # r /Templates
 r /Videos
 # rw /Upload
+
+# Secrets, also inside the directories above
+- **/.ssh
+- **/.gnupg
+- **/.aws
+- **/.env
+- **/.env.*
 
 # Not indexed for search: caches, dependencies and build output
 -i **/cache/
@@ -29,6 +36,15 @@ r /Videos
 -i **/build/
 -i **/dist/
 -i **/DerivedData/
+-i **/__MACOSX/
+-i **/@eaDir/
+-i **/site-packages/
+-i **/_build/
+-i **/Pods/
+-i **/obj/
+-i **/coverage/
+-i **/htmlcov/
+-i **/lost+found/
 -i **/.git
 -i **/.svn
 -i **/.hg
@@ -463,11 +479,15 @@ r /Videos
             ("Documents", true, false),
             ("Downloads", true, true),
             ("Music", true, false),
-            ("Pictures", false, false),
+            ("Pictures", true, false),
             ("Public", true, true),
             ("Videos", true, false),
             (".ssh", false, false),
             ("projects", false, false),
+            ("Desktop/app/.env", false, false),
+            ("Desktop/app/.env.local", false, false),
+            ("Desktop/app/env", true, true),
+            ("Documents/backup/.ssh", false, false),
         ] {
             let path = Path::new(dir).join("file");
             assert_eq!(acl.check(&path, Access::ReadFile), can_read, "{dir}");
@@ -507,7 +527,12 @@ r /Videos
         assert!(!acl.may_contain_indexed(Path::new("Documents/app")));
         // The default rules only apply to files the default ACL can read.
         let acl = Acl::parse_rules(DEFAULT_ACL);
-        for path in ["Documents/app/node_modules/x.js", "Downloads/cache/x"] {
+        for path in [
+            "Documents/app/node_modules/x.js",
+            "Downloads/cache/x",
+            "Downloads/__MACOSX/x",
+            "Pictures/@eaDir/x",
+        ] {
             assert_eq!(acl.can_index(Path::new(path)), Some(false), "{path}");
             assert!(acl.check(Path::new(path), Access::ReadFile), "{path}");
         }

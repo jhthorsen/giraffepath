@@ -88,9 +88,7 @@ pub async fn get(
     }));
     let mut response = (status, body).into_response();
 
-    if let Ok(ct) = header::HeaderValue::from_str(file.guess_mime().as_ref()) {
-        response.headers_mut().insert(header::CONTENT_TYPE, ct);
-    }
+    set_content_headers(response.headers_mut(), &file.guess_mime());
 
     if query.dl.unwrap_or(false) {
         let cd = format!("attachment; filename=\"{}\"", file.name);
@@ -135,5 +133,95 @@ fn parse_range_header(headers: &HeaderMap) -> Option<(u64, Option<u64>)> {
         Some((start, None))
     } else {
         Some((start, end.parse::<u64>().map(|v| v + 1).ok()))
+    }
+}
+
+/// Sets the content type of a file, so that scripts in it can never run with the user's session.
+///
+/// HTML is served as plain text, since batsignal patches HTML responses into the page whatever
+/// their other headers are. Other XML, such as SVG, can still be shown, but is sandboxed.
+fn set_content_headers(headers: &mut HeaderMap, mime: &mime_guess::Mime) {
+    use mime_guess::mime;
+    let is_html = (mime.type_() == mime::TEXT && mime.subtype() == mime::HTML)
+        || (mime.type_() == mime::APPLICATION && mime.subtype() == "xhtml");
+    let content_type = if is_html {
+        mime::TEXT_PLAIN.as_ref()
+    } else {
+        mime.as_ref()
+    };
+    if let Ok(value) = header::HeaderValue::from_str(content_type) {
+        headers.insert(header::CONTENT_TYPE, value);
+    }
+    headers.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        header::HeaderValue::from_static("nosniff"),
+    );
+    if !is_html && (mime.subtype() == mime::XML || mime.suffix() == Some(mime::XML)) {
+        headers.insert(
+            header::CONTENT_SECURITY_POLICY,
+            header::HeaderValue::from_static("sandbox"),
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn headers_for(name: &str) -> HeaderMap {
+        let file = crate::models::FileEntry {
+            name: name.into(),
+            ..Default::default()
+        };
+        let mut headers = HeaderMap::new();
+        set_content_headers(&mut headers, &file.guess_mime());
+        assert_eq!(headers[header::X_CONTENT_TYPE_OPTIONS], "nosniff", "{name}");
+        headers
+    }
+
+    #[test]
+    fn html_is_served_as_plain_text() {
+        for name in ["a.html", "a.HTM", "a.shtml", "a.xhtml", "a.xht"] {
+            assert_eq!(
+                headers_for(name)[header::CONTENT_TYPE],
+                "text/plain",
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn other_files_keep_their_type_without_a_sandbox() {
+        for (name, content_type) in [
+            ("a.png", "image/png"),
+            ("a.pdf", "application/pdf"),
+            ("a.mp4", "video/mp4"),
+            ("a.txt", "text/plain"),
+        ] {
+            let headers = headers_for(name);
+            assert_eq!(headers[header::CONTENT_TYPE], content_type, "{name}");
+            assert!(
+                !headers.contains_key(header::CONTENT_SECURITY_POLICY),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn xml_keeps_its_type_in_a_sandbox() {
+        for (name, content_type) in [
+            ("a.svg", "image/svg+xml"),
+            ("a.xml", "text/xml"),
+            ("a.wsdl", "text/xml"),
+            ("a.rdf", "application/rdf+xml"),
+        ] {
+            let headers = headers_for(name);
+            assert_eq!(headers[header::CONTENT_TYPE], content_type, "{name}");
+            assert_eq!(
+                headers[header::CONTENT_SECURITY_POLICY],
+                "sandbox",
+                "{name}"
+            );
+        }
     }
 }

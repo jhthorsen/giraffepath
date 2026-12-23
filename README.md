@@ -19,6 +19,7 @@ A GiraffePath process runs as a Unix user and serves `/home/<username>` (see [`G
 - [x] Download directories
 - [x] Preview text files
 - [x] Preview HEIC, TIFF and camera raw images, and scale down large ones (with an [imagor](#image-previews) server)
+- [x] [Budget overviews](#budget-overviews) of CSV files from banks
 
 ### Authentication & Security
 
@@ -68,6 +69,36 @@ A GiraffePath process runs as a Unix user and serves `/home/<username>` (see [`G
 - [x] Cross-filesystem move (copy fallback)
 - [x] `.env` file support
 - [x] ACL enforcement in file browser
+
+## Budget overviews
+
+A file named `<anything>.budget.ini`, such as `household.budget.ini`, opens as an overview of the transactions in all `.csv` files in the same directory and below. Create one with "Budget" in the create dialog. The CSV files are read each time the page is opened and never changed.
+
+```ini
+; name to show = accounts in the CSV files
+[accounts]
+Anna = M1234, 見本 花子 様
+
+; category = texts to find in the description
+[categories]
+Eating out = Uber Eats, Starbucks
+Shopping = Amazon
+Transport = Uber
+Travel = Hotels.com, Airbnb
+
+; names of the columns in the CSV files
+[columns]
+account = account, konto, 利用者
+```
+
+- `[accounts]` gives accounts other names. The accounts in the CSV files must be written in full, and those with the same name are joined.
+- `[categories]` lists texts to find in the descriptions. The longest text that is found gives the category, also instead of a category in the CSV file, so `Uber Eats` is used before `Uber`.
+- Names in `[accounts]` and `[categories]` can be used on several lines, to split long lists. The texts cannot contain commas.
+- `[columns]` lists names that columns are found by: `account`, `amount` (spending and income in one column), `billing`, `category`, `date`, `description`, `expense` and `income`. A part of the name is enough, unless it has three letters or less, and the first name that is found is used. Each line replaces the [built-in names](src/models/budget/example.budget.ini) of that column, which new budget files start with. Without a match, `date` is the first column with dates, and `description` the one with the longest text.
+- Negative numbers in an `income` column are spending, and the other way around for `expense`. A column found by `amount` is read as `income` if it has any negative numbers, and otherwise as `expense`.
+- Transactions without an account in the CSV file get the name of the file, without numbers, hyphens and underscores, so `01 foo_bar.csv` and `2026-02-03-foo bar-1.csv` are both `foo bar`. If nothing is left, the name of the directory is used.
+- A transaction found in several files counts once, so overlapping exports are fine. Identical lines in the same file are all counted.
+- Lines starting with `;` or `#` are comments. Sections and names that are not listed here are ignored.
 
 ## Configuration
 

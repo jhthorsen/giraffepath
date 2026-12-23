@@ -1,0 +1,165 @@
+{% extends "layouts/browser.html" %}
+
+{% block title %}{{ file.name }} - Budget ({{ username }}){% endblock %}
+
+{% block nav_items %}
+<li><a class="browser-action-edit" href="/{{ username | urlencode }}/blob/{{ file.rel_path | urlencode }}?edit=true"
+    aria-label="Edit {{ file.name }}" title="Edit"><span class="icon" aria-hidden="true">&#xf044;</span></a></li>
+<li><a href="/{{ username | urlencode }}/raw/{{ file.rel_path | urlencode }}?dl=true" download
+    aria-label="Download {{ file.name }}" title="Download"><span class="icon" aria-hidden="true">&#xf019;</span></a>
+</li>
+<li><a class="browser-search-link browser-action-parent"
+    href="/{{ username | urlencode }}/browse/{{ self.parent_directory() | urlencode }}"
+    aria-label="Go to parent directory" title="Go to parent directory"><span class="icon"
+      aria-hidden="true">&#xf00d;</span></a></li>
+{% endblock %}
+
+{% block status_bar %}
+{% if error.is_none() && !files.is_empty() %}
+<footer id="budget_status" class="status-bar">
+  <span><span data-status="transactions"></span><span class="large-screen-only">
+    · {{ files.len() }} CSV file{% if files.len() != 1 %}s{% endif %}</span></span>
+  <span id="budget_pages" class="nowrap" hidden>
+    <span class="large-screen-only" data-status="page"></span> <a href="#budget_transactions">Newer</a> <span>·</span> <a href="#budget_transactions">Older</a>
+  </span>
+</footer>
+{% endif %}
+{% endblock %}
+
+{% block browser_content %}
+<main data-kbd-go-back="h,ArrowLeft">
+  <h1 class="offscreen">Budget {{ file.name }}</h1>
+
+  <div class="browser-files budget-content">
+    {% if !problems.is_empty() %}
+    <details class="budget-problems">
+      <summary><span class="icon" aria-hidden="true">&#xf071;</span> Some files or lines are not included ({{ problems.len() }})</summary>
+      <ul>
+        {% for problem in problems %}
+        <li>{% if problem.is_file %}<a href="{{ self.files_path() }}{{ problem.path | urlencode }}">{{ problem.path }}</a>{% else %}<strong>{{ problem.path }}</strong>{% endif %}: {{ problem.message }}</li>
+        {% endfor %}
+      </ul>
+    </details>
+    {% endif %}
+
+    {% if let Some(error) = error %}
+    <section role="alert">
+      <h2>The budget file has an error</h2>
+      <p>{{ error }}</p>
+      <a role="button" href="/{{ username | urlencode }}/blob/{{ file.rel_path | urlencode }}?edit=true">Edit {{ file.name }}</a>
+    </section>
+    {% else if files.is_empty() %}
+    <section>
+      <h2>No CSV files found</h2>
+      <p>Put CSV files from your bank in this directory, or in directories below it.</p>
+    </section>
+    {% else %}
+    <form id="budget_filters" class="grid" action="{{ self.page_path() }}" aria-label="Filters"
+      autocomplete="off" on:load="onBudgetLoad(el, ctx)" on:submit="evt.preventDefault()">
+      <label>From <select name="from"></select></label>
+      <label>To <select name="to"></select></label>
+      <label>Account
+        <select name="account">
+          <option value="">All accounts</option>
+          {% for name in accounts %}
+          <option value="{{ name }}">{{ name }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <label>Category
+        <select name="category">
+          <option value="">All categories</option>
+          {% for name in categories %}
+          <option value="{{ name }}">{{ name }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <label>Description <input type="search" name="description" placeholder="Search"></label>
+      <select name="file" aria-label="File" hidden>
+        <option value="">All files</option>
+        {% for name in files %}
+        <option value="{{ name }}">{{ name }}</option>
+        {% endfor %}
+      </select>
+    </form>
+
+    <div class="grid">
+      <div class="budget-views" role="group" aria-label="View">
+        <button type="button" data-view="months" aria-pressed="true">Months</button>
+        <button type="button" class="outline" data-view="transactions" aria-pressed="false">Transactions</button>
+      </div>
+      <div class="large-screen-only">&nbsp;</div>
+      <div>
+        <select name="date_type" form="budget_filters" aria-label="Date">
+          <option value="">By transaction date</option>
+          <option value="billed">By billing date</option>
+        </select>
+      </div>
+    </div>
+
+    <section id="budget_transactions" data-files-path="{{ self.files_path() }}" aria-label="Transactions" hidden>
+      <table>
+        <thead>
+          <tr>
+            <th scope="col" class="time">Date</th>
+            <th scope="col">Description</th>
+            <th scope="col">Account</th>
+            <th scope="col">Category</th>
+            <th scope="col" class="amount">Amount</th>
+          </tr>
+        </thead>
+        <tbody></tbody>
+      </table>
+    </section>
+    <section id="budget_months" aria-label="Income minus spending">
+      <table class="striped nowrap">
+        <thead></thead>
+        <tbody></tbody>
+        <tfoot></tfoot>
+      </table>
+    </section>
+    <template id="budget_data">{{ transactions }}</template>
+    {% endif %}
+  </div>
+</main>
+
+<script nonce="{{ ctx.nonce }}">
+  {% include "budget/index.js" %}
+  {% include "budget/report.js" %}
+</script>
+{% include "partials/kbd_go_back.html" %}
+
+<style nonce="{{ ctx.nonce }}">
+  /* Lets the table be wider than the page, while the rest keeps the width of the page. */
+  .budget-content {
+    display: grid;
+    align-content: start;
+    container-type: inline-size;
+
+    /* Stay in place when a wide table is scrolled sideways. */
+    >:is(details, div, form) {
+      position: sticky;
+      left: 0;
+      width: 100cqw;
+    }
+
+    .budget-problems {
+      padding: var(--pico-spacing);
+      background-color: rgb(242 166 0 / 20%);
+    }
+
+    thead th {
+      position: sticky;
+      top: 0;
+      background-color: var(--pico-background-color);
+    }
+  }
+
+  #budget_status {
+    display: flex;
+    justify-content: space-between;
+    gap: var(--pico-grid-column-gap);
+    text-align: left;
+  }
+</style>
+{% endblock %}

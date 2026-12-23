@@ -21,6 +21,7 @@ ammonia = "4.2.7"
 askama = { version = "0.16.1", default-features = false, features = ["derive", "std", "urlencode"] }
 axum = { version = "0.8.9", features = ["macros", "multipart"] }
 base64 = "0.22.1"
+csv = "1"
 dotenvy = "0.15.7"
 encoding_rs = "0.8.44"
 futures-util = "0.3.34"
@@ -57,6 +58,12 @@ askama_derive = { version = "0.16.1", default-features = false, features = ["ext
 
 [target.'cfg(target_os = "linux")'.dependencies]
 landlock = "0.4.8"
+
+# Optimizing makes builds slow, so only do it for what reads the CSV files of budgets.
+[profile.dev.package]
+csv = { opt-level = 3 }
+csv-core = { opt-level = 3 }
+encoding_rs = { opt-level = 3 }
 
 [profile.release.build-override]
 # Stripping leaves sqlx's macro library unloadable on macOS ("mis-aligned LINKEDIT

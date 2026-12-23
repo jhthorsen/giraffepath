@@ -1,4 +1,5 @@
-use crate::{ioerr, models::error::Error};
+use crate::ioerr;
+use crate::models::{SpecialFile, error::Error};
 use std::path::Path;
 
 const MAX_PLAIN_TEXT_SIZE: u64 = 2 * 1024 * 1024;
@@ -171,6 +172,13 @@ impl FileEntry {
 
     pub fn size_human(&self) -> String {
         Self::human_size(self.size)
+    }
+
+    /// The type of the file, if it opens in a page of its own.
+    pub fn special(&self) -> Option<SpecialFile> {
+        (!self.is_dir)
+            .then(|| SpecialFile::from_name(&self.name))
+            .flatten()
     }
 
     pub(crate) fn from_path_and_metadata(
@@ -366,6 +374,18 @@ mod tests {
         ];
         let names = sort_for_listing(files).into_iter().map(|file| file.name);
         assert_eq!(names.collect::<Vec<_>>(), ["z", "a", "b", "C"]);
+    }
+
+    #[test]
+    fn special_files_are_text_and_never_directories() {
+        let mut file = FileEntry {
+            name: "household.budget.ini".into(),
+            ..Default::default()
+        };
+        assert_eq!(file.special(), Some(SpecialFile::Budget));
+        assert!(file.is_text());
+        file.is_dir = true;
+        assert_eq!(file.special(), None);
     }
 
     #[test]

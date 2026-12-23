@@ -30,6 +30,10 @@
     </ul>
   </details>
 </li>
+{% if let Some(special) = file.special() %}
+<li><a class="browser-action-preview" href="/{{ username | urlencode }}/{{ special.route() }}/{{ file.rel_path | urlencode }}"
+    aria-label="Show {{ file.name }}" title="Show page"><span class="icon" aria-hidden="true">&#xf06e;</span></a></li>
+{% endif %}
 {% if file.is_markdown() %}
 <li><a class="browser-action-preview"
     href="/{{ username | urlencode }}/blob/{{ file.rel_path | urlencode }}?preview=true"

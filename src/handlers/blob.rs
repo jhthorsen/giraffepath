@@ -15,6 +15,9 @@ const MAX_UNSCALED_THUMBNAIL_SIZE: u64 = 64 * 1024;
 
 #[derive(Deserialize)]
 pub(super) struct BlobQuery {
+    /// Opens a special file in the editor instead of its own page.
+    #[serde(default)]
+    edit: bool,
     encoding: Option<String>,
     #[serde(default)]
     preview: bool,
@@ -182,6 +185,18 @@ pub async fn get(
     let converts_images = app.imagor.is_some();
     let home = app.homes.open(&username, "web")?;
     let file = home.stat_entry(path).await?;
+    if let Some(special) = file.special()
+        && !query.edit
+        && query.encoding.is_none()
+    {
+        let destination = format!(
+            "/{}/{}/{}",
+            urlencoding::encode(&username),
+            special.route(),
+            urlencoding::encode(&rel_path)
+        );
+        return Ok(Redirect::to(&destination).into_response());
+    }
     let view = view_for(&file, query.preview, converts_images);
     let can_trash = home.can_access(path, Access::Write);
     match view {
@@ -579,6 +594,7 @@ mod tests {
             State(server.app.clone()),
             Path(("alice".into(), "my album/b.png".into())),
             Query(BlobQuery {
+                edit: false,
                 encoding: None,
                 preview: false,
             }),
@@ -798,6 +814,7 @@ mod tests {
                     State(server.app.clone()),
                     Path(("alice".into(), format!("{directory}/{name}"))),
                     Query(BlobQuery {
+                        edit: false,
                         encoding: None,
                         preview: true,
                     }),

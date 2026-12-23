@@ -19,6 +19,7 @@ mod office;
 mod preview;
 mod raw;
 mod search;
+mod special;
 pub mod static_files;
 mod trash;
 mod upload;
@@ -68,6 +69,7 @@ pub fn routes(state: super::AppState) -> axum::Router {
     .route("/{username}/browse/", get(browse::browse_from_root))
     .route("/{username}/browse/{*file}", get(browse::browse))
     .route("/{username}/blob/{*file}", get(blob::get).post(blob::save).layer(axum::extract::DefaultBodyLimit::max(16 * 1024 * 1024)))
+    .route("/{username}/budget/{*file}", get(special::budget::get))
     .route("/{username}/office/{*file}", get(office::editor))
     // Only the routes above are compressed. The ones below serve files, which can be large and
     // support ranges.

@@ -1,4 +1,5 @@
 use crate::helpers::*;
+use crate::models::SpecialFile;
 use crate::models::home::UserHome;
 use std::path::{Component, Path as FsPath, PathBuf};
 
@@ -7,6 +8,7 @@ const MAX_NAME_BYTES: usize = 255;
 #[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum CreateKind {
+    Budget,
     Csv,
     Document,
     Folder,
@@ -19,6 +21,7 @@ impl CreateKind {
     /// The value of `kind` in requests.
     fn as_str(self) -> &'static str {
         match self {
+            CreateKind::Budget => "budget",
             CreateKind::Csv => "csv",
             CreateKind::Document => "document",
             CreateKind::Folder => "folder",
@@ -36,7 +39,7 @@ impl CreateKind {
             CreateKind::Presentation => Some("pptx"),
             CreateKind::Spreadsheet => Some("xlsx"),
             CreateKind::Text => Some("txt"),
-            CreateKind::Folder => None,
+            _ => self.special().map(SpecialFile::extension),
         }
     }
 
@@ -44,9 +47,17 @@ impl CreateKind {
         matches!(self, CreateKind::Folder)
     }
 
+    fn special(self) -> Option<SpecialFile> {
+        match self {
+            CreateKind::Budget => Some(SpecialFile::Budget),
+            _ => None,
+        }
+    }
+
     /// "New file.txt", "New file 2.txt" and so on.
     fn suggested_name(self, n: usize) -> String {
         let mut name = match self {
+            CreateKind::Budget => "New budget",
             CreateKind::Csv | CreateKind::Text => "New file",
             CreateKind::Document => "New document",
             CreateKind::Folder => "New folder",
@@ -184,17 +195,12 @@ async fn create_request(
     }
     match form.kind {
         CreateKind::Folder => home.make_dir(&path, 0o700).await?,
-        CreateKind::Text
-        | CreateKind::Csv
-        | CreateKind::Document
-        | CreateKind::Spreadsheet
-        | CreateKind::Presentation => {
+        _ => {
             let content = match form.kind {
-                CreateKind::Csv | CreateKind::Text => &[][..],
-                CreateKind::Document => include_bytes!("../office_templates/blank.docx"),
+                CreateKind::Document => &include_bytes!("../office_templates/blank.docx")[..],
                 CreateKind::Spreadsheet => include_bytes!("../office_templates/blank.xlsx"),
                 CreateKind::Presentation => include_bytes!("../office_templates/blank.pptx"),
-                CreateKind::Folder => unreachable!(),
+                kind => kind.special().map_or("", SpecialFile::example).as_bytes(),
             };
             home.create_file(&path, content.to_vec()).await?;
         }
@@ -226,6 +232,12 @@ fn filename_for(kind: CreateKind, name: &str) -> Result<String, ErrorTemplate> {
     let Some(expected) = kind.extension() else {
         return Ok(name.to_owned());
     };
+    if let Some(special) = kind.special() {
+        return Ok(match SpecialFile::from_name(name) == Some(special) {
+            true => name.to_owned(),
+            false => format!("{name}.{expected}"),
+        });
+    }
     match FsPath::new(name)
         .extension()
         .and_then(|value| value.to_str())
@@ -371,6 +383,16 @@ mod tests {
         let status = fixture.create(CreateKind::Text, "new.txt").await;
         assert_eq!(status, StatusCode::SEE_OTHER);
         assert!(fixture.path("new.txt").is_file());
+    }
+
+    #[test]
+    fn budget_files_get_both_extensions() {
+        for name in ["home", "home.budget.ini"] {
+            assert_eq!(
+                filename_for(CreateKind::Budget, name).unwrap(),
+                "home.budget.ini"
+            );
+        }
     }
 
     #[test]

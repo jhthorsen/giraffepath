@@ -1519,6 +1519,7 @@ dependencies = [
  "axum",
  "base64 0.22.1",
  "chardetng",
+ "csv",
  "dotenvy",
  "encoding_rs",
  "futures-util",

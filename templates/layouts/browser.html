@@ -385,6 +385,19 @@
     margin: 0;
     padding-inline: var(--pico-spacing);
     overflow: auto;
+
+    tbody tr:hover {
+      background-color: color-mix(in srgb, var(--pico-primary) 4%, transparent);
+    }
+
+    .amount,
+    .size,
+    .time {
+      width: 2em;
+      font-variant-numeric: tabular-nums;
+      text-align: right;
+      white-space: nowrap;
+    }
   }
 
   .status-bar {
@@ -429,10 +442,6 @@
       top: 0;
       z-index: 1;
       background: var(--pico-background-color);
-    }
-
-    tbody tr:hover {
-      background-color: color-mix(in srgb, var(--pico-primary) 4%, transparent);
     }
 
     tbody tr:has(.action-select input:checked) {
@@ -489,14 +498,6 @@
       }
     }
 
-    .size,
-    .time {
-      width: 2em;
-      font-variant-numeric: tabular-nums;
-      text-align: right;
-      white-space: nowrap;
-    }
-
     .action-bookmark,
     .action-menu,
     .action-select,
@@ -516,6 +517,10 @@
   }
 
   @media (max-width: 48rem) {
+    .large-screen-only {
+      display: none !important;
+    }
+
     .browser-shell {
       --touch-target: 2.5rem;
       --bar-padding: 0.25rem 0.5rem max(0.25rem, env(safe-area-inset-bottom));

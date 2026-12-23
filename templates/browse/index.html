@@ -45,6 +45,8 @@
           class="icon" aria-hidden="true">&#xf1c3;</span> Spreadsheet</a></li>
     <li><a href="/{{ username | urlencode }}/create/{{ rel_dir | urlencode }}?kind=presentation" data-history="none"><span
           class="icon" aria-hidden="true">&#xf1c4;</span> Presentation</a></li>
+    <li><a href="/{{ username | urlencode }}/create/{{ rel_dir | urlencode }}?kind=budget" data-history="none"><span
+          class="icon" aria-hidden="true">&#xf013;</span> Budget</a></li>
     <li><label><input type="file" class="offscreen" multiple on:load
           on:change="onUploadFilePickerChange(evt, el, ctx)"><span class="icon"
           aria-hidden="true">&#xf093;</span> Upload files</label></li>

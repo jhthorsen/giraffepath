@@ -1,0 +1,48 @@
+# Runs GiraffePath in Podman, with access to the directories listed below and nothing else in
+# the home directory. Replace "alice" with the OIDC username (preferred_username), 1000:1000
+# with the UID and GID that own the files, and list the directories to serve. Then:
+#
+#   sudo install -d -m 0700 -o 1000 -g 1000 /var/lib/giraffepath/alice
+#   sudo install -m 0644 contrib/podman/home-giraffepath.service /etc/systemd/system/
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now home-giraffepath
+#
+# /etc/giraffepath/giraffepath.env holds OIDC_CLIENT_ID, OIDC_CLIENT_SECRET, OIDC_DISCOVERY_URL,
+# OIDC_REDIRECT_URL, ... Make it readable only by root, and leave out HOST, PORT and
+# GIRAFFEPATH_ROOT, which the image sets.
+#
+# /var/lib/giraffepath/alice holds ACLs, credentials, sessions, the search index and the trash.
+# Add :ro to a volume to make it read-only.
+
+[Unit]
+Description=home-giraffepath
+After=local-fs.target network.target
+
+[Install]
+WantedBy=multi-user.target default.target
+
+[Service]
+Environment=PODMAN_IMAGE=ghcr.io/jhthorsen/giraffepath:latest
+Environment=PODMAN_SYSTEMD_UNIT=%n
+ExecStart=/usr/bin/podman run --detach --replace --rm --cgroups=no-conmon --cidfile=%t/%n.ctr-id --sdnotify=conmon \
+  --label io.containers.autoupdate=registry \
+  --name=home-giraffepath \
+  --user=1000:1000 \
+  --cap-drop=all \
+  --security-opt=label=disable \
+  --security-opt=no-new-privileges \
+  --env-file=/etc/giraffepath/giraffepath.env \
+  --env=HOME=/data/alice \
+  --volume=/var/lib/giraffepath/alice:/data/alice \
+  --volume=/home/alice/Documents:/data/alice/Documents \
+  --volume=/home/alice/Downloads:/data/alice/Downloads \
+  --volume=/home/alice/Pictures:/data/alice/Pictures:ro \
+  --publish=127.0.0.1:3000:3000 \
+  "$PODMAN_IMAGE"
+ExecStartPre=/bin/rm -f %t/%n.ctr-id
+ExecStop=/usr/bin/podman stop --ignore -t 60 --cidfile=%t/%n.ctr-id
+Restart=always
+RestartSec=5s
+TimeoutStartSec=900
+Type=notify
+NotifyAccess=all

@@ -1,0 +1,8 @@
+# Only what the build needs, so that .env and other local files never end up in an image.
+*
+!Cargo.lock
+!Cargo.toml
+!contrib/sqlx-schema
+!src
+!static
+!templates

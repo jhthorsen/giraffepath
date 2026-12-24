@@ -132,6 +132,49 @@ If you use the office integration, set `GIRAFFEPATH_INTERNAL_URL` to a URL that 
 
 Directory downloads need Info-ZIP's `zip` command on the `PATH`. The archive only contains what the ACL lets the browser read; other files are left out without a warning. Symlinks and names with line breaks are also left out.
 
+### Running in a container
+
+Outside a container, GiraffePath can reach everything its Unix user can, and only the ACLs hold it back. In a container it only sees the directories you mount. The image serves `/data/<username>`, where `<username>` is your username at the IdP (`preferred_username`).
+
+Put the `OIDC_*` settings in a file, here `giraffepath.env`, with one `NAME=value` per line and no quotes, and run `chmod 600` on it. Leave out `HOST`, `PORT` and `GIRAFFEPATH_ROOT`, which the image sets. For the user `alice`:
+
+```sh
+mkdir -p ~/.local/share/giraffepath-container
+podman run -d --name giraffepath \
+  --userns=keep-id --user "$(id -u):$(id -g)" \
+  --env-file giraffepath.env -e HOME=/data/alice \
+  -p 127.0.0.1:3000:3000 \
+  -v ~/.local/share/giraffepath-container:/data/alice \
+  -v ~/Documents:/data/alice/Documents \
+  -v ~/Downloads:/data/alice/Downloads \
+  -v ~/Pictures:/data/alice/Pictures:ro \
+  ghcr.io/jhthorsen/giraffepath:latest
+```
+
+- The process must have the same UID as the owner of the files; otherwise signing in is refused. `--user` sets it, and `--userns=keep-id` makes rootless Podman use the same UID outside the container. With Docker, leave out `--userns=keep-id`.
+- The first mount is the home directory as GiraffePath sees it. It keeps ACLs, credentials, bookmarks, sessions, the search index and the trash, separate from those of a GiraffePath running outside the container. Create it first, or Docker creates it owned by root.
+- Add one `-v` for each directory to serve, with `:ro` to make it read-only. The ACL applies as well, so a directory that is not in the [default rules](#webdav-credentials) also needs a rule in `~/.local/share/giraffepath-container/.config/giraffepath/acl/base.acl`.
+- Every mount is a filesystem of its own. Moving something to another mount or to the trash copies it and then deletes the original, which takes time for large files. The trash uses space in `~/.local/share/giraffepath-container` and is not the trash of your desktop.
+- Symlinks to places that are not mounted, and absolute symlinks into your home directory, do not work.
+- On systems with SELinux, such as Fedora, add `--security-opt label=disable`. Avoid the `:z` and `:Z` mount options, which relabel your files.
+- With the office integration, the document server must be able to reach the container at `GIRAFFEPATH_INTERNAL_URL`, which publishing the port on `127.0.0.1` may prevent.
+
+To keep a long list of directories in a file and start GiraffePath with systemd, use [`contrib/podman/home-giraffepath.service`](contrib/podman/home-giraffepath.service), which has instructions at the top. It is a system service, so Podman runs as root while GiraffePath runs with the UID given by `--user`, and it keeps its data in `/var/lib/giraffepath` instead of `~/.local/share/giraffepath-container`.
+
+To build the image yourself, run `podman build -t giraffepath .` and use `localhost/giraffepath` as the image, or `docker build -t giraffepath .` and `giraffepath`.
+
+#### Publishing images
+
+[`.github/workflows/container.yml`](.github/workflows/container.yml) builds the image for `linux/amd64` on GitHub and pushes it to `ghcr.io/<owner>/<repository>`. It needs no secrets.
+
+| Push | Image tags |
+| --- | --- |
+| Branch `latest` | `latest` |
+| Tag `v1.2.3` | `v1` and `v1.2.3` |
+| Tag `v1.2.3-rc1` | `v1.2.3-rc1` |
+
+A new package on ghcr.io is private. Make it public in the package settings on GitHub, or run `podman login ghcr.io` with a token that has the `read:packages` scope before pulling.
+
 ### Uploads
 
 `GIRAFFEPATH_MAX_UPLOAD_BYTES` configures the maximum size of browser and WebDAV uploads, in bytes. It defaults to `1000000000` (1 GB); the value is read once when the first upload is handled.

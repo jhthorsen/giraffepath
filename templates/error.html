@@ -15,6 +15,7 @@
     .error-page {
       display: flex;
       flex-direction: column;
+      padding-inline: var(--pico-spacing);
 
       h2 {
         border-bottom: 1px solid var(--pico-primary);
@@ -54,7 +55,10 @@
   <main class="error-page" style="max-width:40rem;margin:10vh auto">
     <h1>{{ status.to_string() }}</h1>
 
-    {% include "partials/sidebar_brand.html" %}
+    <h2 class="sidebar-brand">
+      {% include "partials/giraffe.html" %}
+      <span>Giraffepath</span>
+    </h2>
 
     <p>{{ friendly }}</p>
 

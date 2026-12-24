@@ -38,7 +38,8 @@
     <tbody>
       {% for credential in credentials %}
       <tr>
-        <th scope="row">{{ credential.connection_id }}</th>
+        <th scope="row">{{ credential.connection_id }}
+          <small class="credential-meta small-screen-only">{{ credential.created_at }}</small></th>
         <td class="credential-action">
           <a href="/{{ username | urlencode }}/account/acl/{{ credential.connection_id | urlencode }}"
             aria-label="Edit ACL for {{ credential.connection_id }}" title="Edit ACL"><span class="icon"
@@ -76,27 +77,24 @@
     </tbody>
     <tfoot>
       <tr>
-        <td class="credential-name">
-          <label>
-            <span class="offscreen">Connection ID</span>
-            <input form="create_credential_form" type="text" name="connection_id" required
-              pattern="[a-z0-9][a-z0-9_\-]{0,63}" maxlength="64" autocomplete="off" autocapitalize="none"
-              spellcheck="false" placeholder="e.g. macbook_finder"
-              title="1–64 lowercase letters, digits, underscores or hyphens; start with a letter or digit." on:load
-              on:input="
-              const value = el.value.replace(/[A-Z]/g, char => char.toLowerCase()).replaceAll(' ', '_')
-              if (value !== el.value) {
-                const { selectionStart, selectionEnd, selectionDirection } = el
-                el.value = value
-                el.setSelectionRange(selectionStart, selectionEnd, selectionDirection)
-              }">
-          </label>
-        </td>
-        <td colspan="4">
+        <td colspan="5">
           <form id="create_credential_form" action="/{{ username | urlencode }}/account/credentials" method="post"
             data-history="none">
             <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-            <button type="submit">Create credential</button>
+            <fieldset role="group">
+              <input type="text" name="connection_id" required aria-label="Connection ID"
+                pattern="[a-z0-9][a-z0-9_\-]{0,63}" maxlength="64" autocomplete="off" autocapitalize="none"
+                spellcheck="false" placeholder="e.g. macbook_finder"
+                title="1–64 lowercase letters, digits, underscores or hyphens; start with a letter or digit." on:load
+                on:input="
+                const value = el.value.replace(/[A-Z]/g, char => char.toLowerCase()).replaceAll(' ', '_')
+                if (value !== el.value) {
+                  const { selectionStart, selectionEnd, selectionDirection } = el
+                  el.value = value
+                  el.setSelectionRange(selectionStart, selectionEnd, selectionDirection)
+                }">
+              <button type="submit">Create credential</button>
+            </fieldset>
           </form>
         </td>
       </tr>

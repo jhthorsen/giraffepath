@@ -7,7 +7,7 @@
  * @property {string[]} marked
  * @property {() => void} clear
  * @property {() => void} load
- * @property {(operation: BrowserOperation) => void} mark
+ * @property {(operation: BrowserOperation, paths?: string[]) => void} mark Uses the checked files by default.
  * @property {() => string[]} options Selectable file paths.
  * @property {() => string[]} selected Currently checked file paths.
  */
@@ -34,14 +34,15 @@ window.browserSelection = {
   },
   /**
    * @param {BrowserOperation} operation
+   * @param {string[]} [paths]
    * @returns {void}
    */
-  mark(operation) {
+  mark(operation, paths = this.selected()) {
     sessionStorage.setItem(
       'giraffepath:browserSelection',
       JSON.stringify({
         operation: this.operation = operation,
-        marked: this.marked = this.selected(),
+        marked: this.marked = paths,
       }),
     )
   },
@@ -99,7 +100,6 @@ function abortBrowserRename($tr) {
   $form.hidden = true
   $input.value = $input.defaultValue
   $($tr, 'td.name a').hidden = false
-  $($tr, 'td.action-rename .icon').textContent = '\uf044'
 }
 
 /**
@@ -192,14 +192,15 @@ function browserOpen(_el, evt) {
 }
 
 /**
- * @param {HTMLButtonElement} el
+ * @param {Element} _el
  * @param {KeyboardEvent} evt
  * @returns {void}
  */
-function browserRename(el, evt) {
-  if (document.activeElement.closest('tr[data-rel-path]') !== el.closest('tr[data-rel-path]')) return
+function browserRename(_el, evt) {
+  const row = /** @type {Element} */ (evt.target).closest('tr[data-rel-path]')
+  if (!row) return
   evt.preventDefault()
-  el.click()
+  toggleBrowserRename(row)
 }
 
 /**
@@ -215,15 +216,19 @@ function browserSelectAll(_el, evt) {
 
 /**
  * @param {Element} _el
- * @param {KeyboardEvent} evt
- * @returns {void}
+ * @param {Event} evt
+ * @param {BrowserContext} ctx
+ * @param {HTMLTableRowElement|null} [row] The row of the event target by default.
+ * @returns {Promise<void>}
  */
-function browserToggleBookmark(_el, evt) {
-  const row = /** @type {Element} */ (evt.target).closest('tr[data-rel-path]')
-  const button = row && $(row, 'td.action-bookmark button')
-  if (!button) return
+async function browserToggleBookmark(_el, evt, ctx, row = evt.target.closest('tr[data-rel-path]')) {
+  if (!row) return
   evt.preventDefault()
-  button.click()
+  const bookmarked = row.dataset.bookmarked === 'true'
+  const response = await ctx.fetch(row.dataset.bookmarkUrl, {method: bookmarked ? 'DELETE' : 'POST'})
+  if (!response?.ok) return
+  row.dataset.bookmarked = String(!bookmarked)
+  ctx.dispatch(document.getElementById('browser_locations'), 'refresh-bookmarks')
 }
 
 /**
@@ -242,28 +247,58 @@ function browserToggleSelection(_el, evt) {
 }
 
 /**
- * Also closes the toolbar, which moves focus back to where it was.
- * @returns {void}
+ * Closes the file menu. This moves focus back, so call it before focusing something else.
+ * @returns {HTMLTableRowElement|undefined} The row the menu was opened for.
  */
+function closeFileMenu() {
+  const $menu = $('#file_menu')
+  $menu.hidePopover()
+  return $('tbody tr[data-rel-path]', (i) => i).find((i) => i.dataset.relPath === $menu.dataset.relPath)
+}
+
+/** @returns {void} */
 function deselectBrowserFiles() {
   $('tbody input[type="checkbox"][name="id[]"]', (i) => i.checked = false)
   renderBrowserForms()
-  $('#browser_files_action').hidePopover()
 }
 
 /**
- * Remembers the selected files for a later paste.
+ * Remembers files for a later paste.
  * @param {BrowserOperation} operation
+ * @param {string[]} [paths] Uses the checked files by default.
  * @returns {void}
  */
-function markSelectedFiles(operation) {
-  browserSelection.mark(operation)
+function markSelectedFiles(operation, paths) {
+  browserSelection.mark(operation, paths)
   deselectBrowserFiles()
+}
+
+/**
+ * Makes the file menu, which all rows share, act on the given row.
+ * @param {HTMLTableRowElement} row
+ * @returns {void}
+ */
+function prepareFileMenu(row) {
+  const $menu = $('#file_menu')
+  // Lets the button of another row move the menu there instead of closing it.
+  if ($menu.matches(':popover-open') && $menu.dataset.relPath !== row.dataset.relPath) $menu.hidePopover()
+  $menu.dataset.relPath = row.dataset.relPath
+
+  /** @type {HTMLInputElement|null} */
+  const $checkbox = $(row, 'input[type="checkbox"][name="id[]"]')
+  $($menu, '[data-action="select"]').closest('li').hidden = !$checkbox || $checkbox.checked
+
+  const bookmarked = row.dataset.bookmarked === 'true'
+  const $bookmark = $($menu, '[data-action="bookmark"]')
+  $($bookmark, '.icon').textContent = bookmarked ? '\uf02e' : '\uf097'
+  $($bookmark, '.label').textContent = bookmarked ? 'Remove bookmark' : 'Bookmark'
+  $($menu, '[data-action="download"]').href = row.dataset.downloadUrl
 }
 
 /** @returns {void} */
 function renderBrowserForms() {
   const selected = browserSelection.selected().length
+
   $('.browser-action-copy, .browser-action-move, .browser-action-trash', (i) => {
     i.disabled = selected === 0
     i.dataset.tooltip = i.ariaLabel = i.ariaLabel.replace(/\d+/, selected)
@@ -304,6 +339,7 @@ function renderBrowserForms() {
 }
 
 /**
+ * Does nothing for read-only files, which have no form.
  * @param {HTMLTableRowElement} $tr
  * @param {boolean} [edit] Omit to toggle the current form visibility.
  * @returns {void}
@@ -311,6 +347,7 @@ function renderBrowserForms() {
 function toggleBrowserRename($tr, edit) {
   /** @type {HTMLFormElement} */
   const $form = $($tr, 'td.name form')
+  if (!$form) return
   if (edit == undefined) edit = $form.hidden
 
   /** @type {HTMLInputElement} */
@@ -332,6 +369,18 @@ function toggleBrowserRename($tr, edit) {
     $input.value = $input.defaultValue
     $input.focus()
     $input.select()
-    $($tr, 'td.action-rename .icon').textContent = '\uf00c'
   }
+}
+
+/**
+ * Asks before moving the file to the trash, whatever files are selected.
+ * @param {HTMLTableRowElement} row
+ * @returns {void}
+ */
+function trashFile(row) {
+  const path = row.dataset.relPath
+  const $form = $('#file_trash_form')
+  $($form, 'input').value = path
+  $form.dataset.confirm = `Are you sure you want to move "${path.split('/').pop()}" to the trash?`
+  $form.requestSubmit()
 }

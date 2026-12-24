@@ -22,6 +22,10 @@
 </li>
 {% endblock %}
 
+{% block status_bar %}
+<footer class="status-bar">{{ items.len() }} items in trash</footer>
+{% endblock %}
+
 {% block browser_content %}
 <main aria-labelledby="trash_page_title">
   <header class="offscreen">
@@ -55,6 +59,7 @@
             <td class="name">
               <span class="file-name" title="{{ item.file.name }}">{{ item.file.name }}</span>
               <small class="directory" title="{{ item.original_path_display() }}">{{ item.original_path_display() }}</small>
+              <small class="file-meta small-screen-only">{% if !item.file.is_dir %}{{ item.file.size_human() }} · {% endif %}{{ item.deleted_at_human() }}</small>
             </td>
             <td class="size">{{ item.file.size_human() }}</td>
             <td class="time">{{ item.deleted_at_human() }}</td>
@@ -67,7 +72,6 @@
       </table>
     </form>
   </section>
-  <footer class="status-bar">{{ items.len() }} items in trash</footer>
 
   <div id="trash_files_action" popover="auto" role="toolbar" aria-label="Actions" on:load>
     <button form="trash_form" type="submit" name="operation" value="restore" disabled class="trash-action-restore"
@@ -125,6 +129,23 @@
       max-width: max(12rem, calc(100vw - 38rem));
       text-overflow: ellipsis;
       white-space: nowrap;
+    }
+
+    @media (max-width: 48rem) {
+
+      .file-name,
+      .directory {
+        min-width: 0;
+        max-width: 100%;
+      }
+    }
+  }
+
+  @media (max-width: 48rem) {
+
+    /* The toolbar for selected files has these. */
+    .browser-shell>nav li:has(.trash-action-restore, .trash-action-delete) {
+      display: none;
     }
   }
 </style>

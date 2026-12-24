@@ -3,13 +3,26 @@
 {% block content %}
 <div class="browser-shell">
   <nav class="container-fluid">
+    <button type="button" class="menu-logo link small-screen-only" aria-controls="file_browser_sidebar"
+      aria-expanded="false" aria-label="Menu" title="Menu" on:load on:click="toggleBrowserMenu()">{% include "partials/giraffe.html" %}</button>
     {% include "partials/breadcrumbs.html" %}
     <ul>
       {% block nav_items %}{% endblock %}
     </ul>
   </nav>
-  <aside id="file_browser_sidebar" aria-label="Menu">
-    {% include "partials/sidebar_brand.html" %}
+  <button type="button" class="menu-toggle small-screen-only" aria-controls="file_browser_sidebar"
+    aria-expanded="false" on:load on:click="toggleBrowserMenu()">Menu</button>
+  <!-- A drawer on small screens and a grid column otherwise -->
+  <aside id="file_browser_sidebar" aria-label="Menu" on:load="onBrowserMenuLoad(ctx)" data-kbd="Escape:closeBrowserMenu"
+    on:click="if (evt.target.closest('a[href], label')) toggleBrowserMenu(false)">
+    <div class="sidebar-header">
+      <h2 class="sidebar-brand">
+        {% include "partials/giraffe.html" %}
+        <span>Giraffepath</span>
+      </h2>
+      <button type="button" class="menu-close link small-screen-only" aria-label="Close menu" title="Close menu"
+        on:load on:click="toggleBrowserMenu(false)"></button>
+    </div>
     <nav>
       <ul>
         <li><a href="/{{ username | urlencode }}/search?directory={% block search_directory %}{% endblock %}"><span
@@ -33,10 +46,18 @@
         </ul>
       </div>
     </nav>
+    <div class="sidebar-footer small-screen-only">
+      <button type="button" class="secondary" on:load on:click="toggleBrowserMenu(false)">Close</button>
+    </div>
   </aside>
+  <div class="menu-backdrop small-screen-only" on:load on:click="toggleBrowserMenu(false)"></div>
   {% block browser_content %}{% endblock %}
+  {% block status_bar %}{% endblock %}
 </div>
 
+<script nonce="{{ ctx.nonce }}">
+  {% include "layouts/browser.js" %}
+</script>
 <script type="text/plain" data-batsignal-plugin="confirm-form">
   {% include "layouts/batsignal-plugin-confirm-form.js" %}
 </script>
@@ -45,7 +66,7 @@
   .browser-shell {
     display: grid;
     grid-template-columns: 14rem minmax(0, 1fr);
-    grid-template-rows: auto minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr) auto;
     height: 100vh;
     height: 100dvh;
     overflow: hidden;
@@ -56,7 +77,7 @@
     min-width: 0;
     background: var(--pico-background-color);
 
-    ul:first-child {
+    #breadcrumbs {
       margin-left: 0;
     }
 
@@ -88,11 +109,19 @@
       flex: none;
     }
 
+    .sidebar-header {
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 1.25rem;
+    }
+
     .sidebar-brand {
       display: flex;
       align-items: center;
       gap: 0.6rem;
-      margin: 0 0 1.25rem;
+      margin: 0;
       padding: 0.25rem 0.5rem;
       color: var(--pico-color);
       font-size: 1.4rem;
@@ -226,28 +255,31 @@
     overflow: hidden;
   }
 
-  .browser-shell:has(.office-preview, .text-page) {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: auto minmax(0, 1fr);
+  @media not all and (max-width: 48rem) {
+    .browser-shell:has(.office-preview, .text-page) {
+      grid-template-columns: minmax(0, 1fr);
+      grid-template-rows: auto minmax(0, 1fr) auto;
 
-    >#file_browser_sidebar {
-      display: none;
-    }
+      >#file_browser_sidebar {
+        display: none;
+      }
 
-    >nav,
-    >main {
-      grid-column: 1;
-    }
+      >nav,
+      >main,
+      >.status-bar {
+        grid-column: 1;
+      }
 
-    >nav {
-      grid-row: 1;
-      position: relative;
-      z-index: 5;
-      overflow: visible;
-    }
+      >nav {
+        grid-row: 1;
+        position: relative;
+        z-index: 5;
+        overflow: visible;
+      }
 
-    >main {
-      grid-row: 2;
+      >main {
+        grid-row: 2;
+      }
     }
   }
 
@@ -260,7 +292,8 @@
   }
 
   .status-bar {
-    flex: none;
+    grid-column: 2;
+    grid-row: 3;
     padding: 0.5rem var(--pico-spacing);
     border-top: var(--pico-border-width) solid var(--pico-muted-border-color);
     text-align: center;
@@ -358,8 +391,8 @@
     }
 
     .action-bookmark,
+    .action-menu,
     .action-select,
-    .action-rename,
     .action-download,
     .file-icon {
       width: 2em;
@@ -374,33 +407,341 @@
     }
   }
 
+  @media not all and (max-width: 48rem) {
+    .small-screen-only {
+      display: none !important;
+    }
+  }
+
   @media (max-width: 48rem) {
     .browser-shell {
-      grid-template-columns: minmax(0, 1fr);
-      grid-template-rows: auto minmax(0, 25%) minmax(0, 1fr);
+      --touch-target: 2.5rem;
+      /* Pico gives --pico-background-color another value inside buttons. */
+      --page-background: var(--pico-background-color);
+      --bar-height: 3.5rem;
+      --bar-padding: 0.25rem 0.5rem max(0.25rem, env(safe-area-inset-bottom));
+      grid-template-columns: auto minmax(0, 1fr) auto;
+      grid-template-rows: var(--bar-height) minmax(0, 1fr) calc(var(--bar-height) + env(safe-area-inset-bottom, 0px));
+      padding-inline: env(safe-area-inset-left) env(safe-area-inset-right);
     }
 
-    .browser-shell>nav {
+    /* The same size on the page and in the menu. */
+    .browser-shell :is(.menu-logo, #file_browser_sidebar .sidebar-brand) svg {
+      flex: none;
+      width: 1.4rem;
+      height: 1.75rem;
+      color: #d99a20;
+    }
+
+    /* The bar below the page, holding the menu button, the status bar and the actions. */
+    .browser-shell::after {
+      content: "";
+      grid-column: 1 / -1;
+      grid-row: 3;
+      border-top: var(--pico-border-width) solid var(--pico-muted-border-color);
+      background: var(--pico-dropdown-background-color);
+    }
+
+    .menu-toggle,
+    .status-bar,
+    .browser-shell>nav>ul:last-child {
+      grid-row: 3;
+      align-self: start;
+      z-index: 1;
+    }
+
+    .menu-toggle {
       grid-column: 1;
-      grid-row: 1;
+    }
+
+    /* Close is in the same place in the menu as the menu button is on the page. */
+    .menu-toggle,
+    .sidebar-footer button {
+      --pico-form-element-spacing-vertical: 0.5rem;
+      width: auto;
+      height: var(--touch-target);
+      margin: calc((var(--bar-height) - var(--touch-target)) / 2) 0 0 0.5rem;
+      padding-inline: 0.4em;
+    }
+
+    .status-bar {
+      grid-column: 2;
+      display: -webkit-box;
+      -webkit-box-orient: vertical;
+      -webkit-line-clamp: 2;
+      align-self: start;
+      margin-top: calc(var(--bar-height) / 2);
+      transform: translateY(-50%);
+      padding: 0 0.5rem;
+      overflow: hidden;
+      border: 0;
+      background: none;
+      line-height: 1.3;
+    }
+
+    /* The logo and breadcrumbs stay on top. */
+    .browser-shell>nav {
+      display: contents;
+
+      .menu-logo {
+        grid-column: 1;
+        grid-row: 1;
+        display: inline-flex;
+        align-items: center;
+        z-index: 1;
+        justify-self: start;
+        margin: 0;
+        padding: 0 0.5rem 0 var(--pico-spacing) !important;
+        /* Long paths scroll underneath the giraffe, and fade out next to it. */
+        background: linear-gradient(to left, transparent, var(--page-background) 0.5rem);
+      }
+
+      #breadcrumbs {
+        grid-column: 1 / -1;
+        grid-row: 1;
+        margin: 0;
+        /* Leaves room for the giraffe. */
+        padding-inline: calc(var(--pico-spacing) + 1.9rem) 0.5rem;
+      }
+
+      >ul:last-child:not(:has(>li)) {
+        display: none;
+      }
+
+      >ul:last-child {
+        grid-column: 3;
+        height: var(--bar-height);
+        margin: 0;
+        padding: 0 0.5rem 0 0;
+        position: relative;
+        z-index: 5;
+
+        >li {
+          padding: 0;
+        }
+
+        >li>:is(a, button),
+        >li>form>button,
+        >li>details.dropdown>summary:not([role]) {
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          min-width: var(--touch-target);
+          min-height: var(--touch-target);
+          margin: 0;
+        }
+
+        details.dropdown {
+          position: static;
+          margin: 0;
+
+          >summary+ul {
+            inset: auto 0.5rem calc(100% + 0.25rem) auto;
+            width: max-content;
+            max-height: 60dvh;
+            margin: 0;
+            overflow-y: auto;
+          }
+        }
+      }
+    }
+
+    .menu-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 99;
+      background: rgb(0 0 0 / 30%);
+      /* Safari before version 18 needs the prefix. */
+      -webkit-backdrop-filter: blur(0.75rem);
+      backdrop-filter: blur(0.75rem);
+    }
+
+    /* Also invisible, so that the links cannot be reached with the keyboard. */
+    #file_browser_sidebar:not(.is-open),
+    #file_browser_sidebar:not(.is-open)+.menu-backdrop {
+      visibility: hidden;
+      opacity: 0;
+      pointer-events: none;
+    }
+
+    #file_browser_sidebar:not(.is-open) {
+      transform: translateX(-2rem);
     }
 
     #file_browser_sidebar {
-      grid-column: 1;
-      grid-row: 2;
+      position: fixed;
+      z-index: 100;
+      inset: 0 auto 0 0;
+      width: min(18rem, 85vw);
+      padding-block: 0;
+      box-shadow: var(--pico-dropdown-box-shadow);
+
+      .sidebar-header {
+        height: var(--bar-height);
+        width: fit-content;
+        margin: 0;
+      }
+
+      .sidebar-footer {
+        position: sticky;
+        bottom: 0;
+        height: calc(var(--bar-height) + env(safe-area-inset-bottom, 0px));
+        margin-inline: calc(var(--pico-spacing) * -1);
+        background: inherit;
+      }
+
+      /* Puts the giraffe on top of the one on the page. */
+      .sidebar-brand {
+        padding: 0;
+        font-size: 1rem;
+        letter-spacing: normal;
+      }
+
+      /* Covers the giraffe and the name, so that they close the menu. */
+      .menu-close {
+        position: absolute;
+        inset: 0;
+        margin: 0;
+      }
+
+      a,
+      nav button {
+        padding-block: 0.6rem !important;
+      }
     }
 
     .browser-shell>main {
-      grid-column: 1;
-      grid-row: 3;
+      grid-column: 1 / -1;
     }
 
-    .browser-search fieldset[role="search"] {
-      flex-wrap: wrap;
+    /* Only once the menu has been used. It would otherwise fade out when the page loads, since this comes after the menu. */
+    @media (prefers-reduced-motion: no-preference) {
+
+      #file_browser_sidebar.is-animated,
+      #file_browser_sidebar.is-animated+.menu-backdrop {
+        transition: 0.15s ease-out;
+        transition-property: opacity, transform, visibility;
+      }
     }
 
-    .browser-page-files .name a {
-      max-width: 60vw;
+    /* Pico centers tooltips, which would cut off those next to the edges of the screen. */
+    .browser-shell :is([role="toolbar"]>:first-child, nav>ul>li:last-child [data-tooltip], .browser-action-paste)::before {
+      --pico-tooltip-slide-to: translate(0, -0.25rem) !important;
+      transform: translate(0, 0.75rem) !important;
+    }
+
+    .browser-shell [role="toolbar"]>:first-child::before {
+      left: 0 !important;
+    }
+
+    .browser-shell>nav :is(li:last-child [data-tooltip], .browser-action-paste)::before {
+      right: 0;
+      left: auto !important;
+    }
+
+    .browser-files,
+    .browser-search {
+      padding-inline: 0.5rem;
+    }
+
+    .browser-shell .browser-search fieldset[role="search"] {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      gap: 0.5rem;
+      border-radius: var(--pico-border-radius);
+
+      >* {
+        width: 100%;
+        max-width: none !important;
+        margin: 0;
+        border-radius: var(--pico-border-radius);
+      }
+
+      >[type="search"] {
+        grid-column: 1 / -1;
+      }
+    }
+
+    .search-results .snippet {
+      max-width: none;
+      margin-bottom: 0;
+    }
+
+    .browser-page-files {
+      width: 100%;
+      /* Column widths come from the header, so long names are cut off instead of widening the table. */
+      table-layout: fixed;
+
+      .size,
+      .time {
+        display: none;
+      }
+
+      .name a {
+        min-width: 0;
+        max-width: 100%;
+      }
+
+      .name>a:not(.directory) {
+        padding-block: 0.4rem;
+      }
+
+      .file-meta {
+        display: block;
+        color: var(--pico-muted-color);
+        font-size: 0.8em;
+      }
+
+      .action-bookmark,
+      .action-download,
+      .action-menu,
+      .action-select {
+        width: var(--touch-target);
+        padding-inline: 0;
+
+        a,
+        button {
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          width: 100%;
+          min-height: var(--touch-target);
+        }
+
+        input[type="checkbox"] {
+          width: 1.5rem;
+          height: 1.5rem;
+        }
+      }
+    }
+
+    /* Takes the place of the bar while files are selected. Larger screens place the one for the trash next to the checkbox with inline styles. */
+    .browser-shell :is(#browser_files_action, #trash_files_action) {
+      display: none;
+      z-index: 6;
+      top: auto !important;
+      right: 0;
+      bottom: 0;
+      left: 0 !important;
+      box-sizing: border-box;
+      width: auto;
+      min-height: calc(var(--bar-height) + env(safe-area-inset-bottom, 0px));
+      margin: 0;
+      padding: var(--bar-padding);
+      border-width: var(--pico-border-width) 0 0;
+      border-radius: 0;
+      align-items: center;
+      justify-content: space-around;
+
+      button {
+        min-width: var(--touch-target);
+        min-height: var(--touch-target);
+      }
+    }
+
+    /* Depends on the selection and not on the popover, which closes when the focus moves and ignores "select all". */
+    .browser-shell:has(tbody input[name="id[]"]:checked) :is(#browser_files_action, #trash_files_action) {
+      display: flex;
     }
   }
 

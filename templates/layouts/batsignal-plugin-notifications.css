@@ -110,3 +110,10 @@
     width: calc(100vw - 1rem);
   }
 }
+
+/* Leave room for the bar at the bottom of the page. */
+@media (max-width: 48rem) {
+  #notifications {
+    bottom: calc(4rem + env(safe-area-inset-bottom));
+  }
+}

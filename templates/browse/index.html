@@ -62,6 +62,12 @@
 {% endif %}
 {% endblock %}
 
+{% block status_bar %}
+<footer class="status-bar">
+  {{ summary.files + summary.directories }} items — {% include "partials/file_summary.html" %}
+</footer>
+{% endblock %}
+
 {% block browser_content %}
 <main aria-labelledby="browser_page_title">
   <header class="offscreen">
@@ -72,7 +78,7 @@
     data-upload-url="/{{ username | urlencode }}/upload{% if !rel_dir.is_empty() %}/{{ rel_dir | urlencode }}{% endif %}"
     data-upload-csrf="{{ upload_csrf }}" data-upload-target="{{ rel_dir }}" on:load="onBrowserUploadLoad(el, ctx)">
     <table class="browser-page-files" on:load="onBrowserLoad(ctx)"
-      data-kbd="ArrowDown,j:browserFocusNext; ArrowUp,k:browserFocusPrevious; ArrowRight,l:browserOpen; x:browserToggleSelection; b:browserToggleBookmark; a:browserSelectAll; shift+a:browserClearSelection"
+      data-kbd="ArrowDown,j:browserFocusNext; ArrowUp,k:browserFocusPrevious; ArrowRight,l:browserOpen; x:browserToggleSelection; r:browserRename; b:browserToggleBookmark; a:browserSelectAll; shift+a:browserClearSelection"
       data-kbd-go-back="ArrowLeft,h">
       <caption class="offscreen">Files in {{ rel_dir }}</caption>
       <thead>
@@ -83,25 +89,24 @@
             renderBrowserForms()">
           </th>
           <th scope="col" class="name">Name</th>
-          <th scope="col" class="action-rename"><abbr data-tooltip="Rename">R</abbr></th>
-          <th scope="col" class="action-bookmark"><abbr data-tooltip="Bookmark">B</abbr></th>
+          <th scope="col" class="action-menu"><span class="offscreen">Actions</span></th>
           <th scope="col" class="size">Size</th>
-          <th scope="col" class="action-download"><abbr data-tooltip="Download">D</abbr></th>
           <th scope="col" class="time">Changed</th>
         </tr>
       </thead>
       <tbody>
         {% for file in files %}
         {% let read_only = read_only_paths.contains(file.rel_path.as_str()) %}
-        <tr data-rel-path="{{ file.rel_path }}">
+        <tr data-rel-path="{{ file.rel_path }}" data-bookmarked="{{ bookmarked_paths.contains(&file.rel_path) }}"
+          data-bookmark-url="/{{ username | urlencode }}/bookmarks/{{ file.rel_path | urlencode }}"
+          data-download-url="/{{ username | urlencode }}/raw/{{ file.rel_path | urlencode }}?dl=true">
           <td class="action-select">
             {% if read_only %}
             <span class="icon read-only" role="img" aria-label="Read-only" data-tooltip="Read-only"
               data-placement="right">&#xf023;</span>
             {% else %}
             <input type="checkbox" form="browser_trash_form" name="id[]" value="{{ file.rel_path }}"
-              popovertarget="browser_files_action" data-popover-events="focus hover" aria-label="Select {{ file.name }}"
-              on:load on:popover:beforeopen="if (!el.checked) evt.preventDefault()" on:change="renderBrowserForms()">
+              aria-label="Select {{ file.name }}" on:load on:change="renderBrowserForms()">
             {% endif %}
           </td>
           <td class="name">
@@ -111,60 +116,65 @@
               <input type="hidden" name="id[]" value="{{ file.rel_path }}">
               <input type="text" name="name[]" value="{{ file.name }}" aria-label="New name for {{ file.name }}"
                 autocomplete="off" required on:load on:blur="toggleBrowserRename(el.closest('tr'), false)"
-                on:keydown="if (evt.key === 'Escape') { evt.preventDefault(); abortBrowserRename(el.closest('tr')) }">
+                on:keydown="if (evt.key === 'Escape') { evt.preventDefault(); abortBrowserRename(el.closest('tr')) } else if (evt.key === 'Enter' && !evt.isComposing) { evt.preventDefault(); el.blur() }">
             </form>
             {% endif %}
             <a href="/{{ username | urlencode }}/{% if file.is_dir %}browse{% else %}blob{% endif %}/{{ file.rel_path | urlencode }}"
               class="action-{% if file.is_dir %}browse{% else %}blob{% endif %}" title="{{ file.name }}" {% if
               file.is_dir %}data-upload-target="{{ file.rel_path }}" {% endif %}>
               {{ macros::file_icon(file.is_dir, file.extension().unwrap_or_default().to_ascii_lowercase(), file.rel_path) }}
-              {{ file.name }}</a>
+              {{ file.name }}
+              <small class="file-meta small-screen-only">{% if !file.is_dir %}{{ file.size_human() }} · {% endif %}{{ file.mtime_human() }}{% if read_only %} · Read-only{% endif %}</small></a>
           </td>
-          <td class="action-rename">
-            {% if !read_only %}
-            <button type="button" aria-label="Rename {{ file.name }}" on:load
-              on:mousedown="evt.preventDefault()" on:click="toggleBrowserRename(el.closest('tr'))"
-              data-kbd="r:browserRename"><span class="icon" aria-hidden="true">&#xf044;</span></button>
-            {% endif %}
-          </td>
-          <td class="action-bookmark">
-            <form action="/{{ username | urlencode }}/bookmarks/{{ file.rel_path | urlencode }}">
-              <button type="button"
-                aria-label="{% if bookmarked_paths.contains(&file.rel_path) %}Remove bookmark for{% else %}Add bookmark for{% endif %} {{ file.name }}"
-                on:load
-                on:click="evt.preventDefault(); ctx.fetch(el.form.action, {method: '{% if bookmarked_paths.contains(&file.rel_path) %}DELETE{% else %}POST{% endif %}'}).then(response => { if (response?.ok) ctx.dispatch(document.getElementById('browser_locations'), 'refresh-bookmarks') })"><span
-                  class="icon" aria-hidden="true">{% if bookmarked_paths.contains(&file.rel_path) %}&#xf02e;{% else
-                  %}&#xf097;{% endif %}</span></button>
-            </form>
+          <td class="action-menu">
+            <button type="button" popovertarget="file_menu" aria-label="Actions for {{ file.name }}" on:load
+              on:click="prepareFileMenu(el.closest('tr'))"><span class="icon" aria-hidden="true">&#xf142;</span></button>
           </td>
           <td class="size">{{ file.size_human() }}</td>
-          <td class="action-download">
-            <a href="/{{ username | urlencode }}/raw/{{ file.rel_path | urlencode }}?dl=true" download
-              aria-label="Download {{ file.name }}{% if file.is_dir %} as ZIP{% endif %}"><span class="icon"
-                aria-hidden="true">&#xf019;</span></a>
-          </td>
           <td class="time">{{ file.mtime_human() }}</td>
         </tr>
         {% endfor %}
         {% if files.is_empty() %}
         <tr>
-          <td colspan="7">This directory is empty.</td>
+          <td colspan="5">This directory is empty.</td>
         </tr>
         {% endif %}
       </tbody>
     </table>
   </section>
-  <footer class="status-bar">
-    {{ summary.files + summary.directories }} items — {% include "partials/file_summary.html" %}
-  </footer>
 
-  <div id="browser_files_action" popover="auto" role="toolbar" aria-label="Actions" on:load>
+  <div id="browser_files_action" class="small-screen-only" role="toolbar" aria-label="Actions">
     {{ browser_action_button("copy", "") }}
     {{ browser_action_button("move", "") }}
     <button form="browser_trash_form" type="submit" disabled class="browser-action-trash"
       aria-label="Trash 0 files" data-placement="bottom"><span class="icon" aria-hidden="true">&#xf014;</span></button>
     <span class="count">0 files</span>
   </div>
+
+  <ul id="file_menu" popover aria-label="File actions" on:load>
+    <li><button type="button" on:load on:click="toggleBrowserRename(closeFileMenu(), true)"><span
+          class="icon" aria-hidden="true">&#xf044;</span> <span class="label">Rename</span></button></li>
+    <li><button type="button" on:load
+        on:click="markSelectedFiles('copy', [closeFileMenu().dataset.relPath])"><span class="icon"
+          aria-hidden="true">&#xf0c5;</span> <span class="label">Copy</span></button></li>
+    <li><button type="button" on:load
+        on:click="markSelectedFiles('move', [closeFileMenu().dataset.relPath])"><span class="icon"
+          aria-hidden="true">&#xf0c4;</span> <span class="label">Cut</span></button></li>
+    <li><button type="button" data-action="bookmark" on:load
+        on:click="browserToggleBookmark(el, evt, ctx, closeFileMenu())"><span class="icon" aria-hidden="true">&#xf097;</span>
+        <span class="label">Bookmark</span></button></li>
+    <li><a data-action="download" download on:load on:click="closeFileMenu()"><span class="icon"
+          aria-hidden="true">&#xf019;</span> Download</a></li>
+    <li><button type="button" data-action="select" on:load
+        on:click="$(closeFileMenu(), 'input[type=checkbox]')?.click()"><span class="icon"
+          aria-hidden="true">&#xf046;</span> <span class="label">Select</span></button></li>
+    <li><button type="button" data-action="trash" on:load on:click="trashFile(closeFileMenu())"><span
+          class="icon" aria-hidden="true">&#xf014;</span> <span class="label">Delete</span></button></li>
+  </ul>
+  <form id="file_trash_form" action="/{{ username | urlencode }}/actions/trash/{{ rel_dir | urlencode }}" method="post"
+    hidden data-confirm="Are you sure you want to move this to the trash?" on:load>
+    <input type="hidden" name="id[]">
+  </form>
 </main>
 
 <script nonce="{{ ctx.nonce }}">
@@ -198,17 +208,8 @@
   #browser_files_action {
     background: var(--pico-dropdown-background-color);
     border: var(--pico-border-width) solid var(--pico-dropdown-border-color);
-    border-radius: var(--pico-border-radius);
     box-shadow: var(--pico-dropdown-box-shadow);
-    padding: calc(var(--pico-form-element-spacing-vertical) / 2) var(--pico-nav-link-spacing-horizontal);
     position: fixed;
-    inset: auto;
-    margin: 0;
-    overflow: visible;
-
-    &:popover-open {
-      display: flex;
-    }
 
     button {
       width: auto;
@@ -218,6 +219,68 @@
     .count {
       padding-inline: var(--pico-nav-link-spacing-horizontal);
       white-space: nowrap;
+    }
+  }
+
+  #upload_area .action-menu button {
+    color: var(--pico-muted-color);
+
+    &:is(:hover, :focus-visible, [aria-expanded="true"]) {
+      color: var(--pico-primary);
+    }
+  }
+
+  #file_menu {
+
+    a,
+    button {
+      padding: 0.6rem 1rem 0.6rem 0.6rem !important;
+      margin: 0;
+    }
+  }
+
+  /* Placed next to the button by the popover plugin. */
+  #file_menu {
+    position-area: none;
+    inset: auto;
+
+    [data-action="trash"] {
+      color: var(--pico-del-color);
+    }
+  }
+
+  @media not all and (max-width: 48rem) {
+
+    /* This page has fewer columns than the others, so there is more room for names. */
+    #upload_area .name a {
+      max-width: max(12rem, calc(100vw - 34rem));
+    }
+
+    /* The checkboxes are always visible. */
+    #file_menu li:has([data-action="select"]) {
+      display: none;
+    }
+  }
+
+  @media (max-width: 48rem) {
+
+    /* The toolbar for selected files has these. */
+    .browser-shell>nav li:has(.browser-action-copy, .browser-action-move, .browser-action-trash) {
+      display: none;
+    }
+
+    /* That leaves nothing but paste, which needs marked files. */
+    .browser-shell>nav>ul:has(.browser-action-paste:disabled) {
+      display: none;
+    }
+
+    #upload_area .action-menu button {
+      margin: 0 !important;
+    }
+
+    /* Shown while files are selected, which starts with "Select" in the menu for each file. */
+    #upload_area table:not(:has(tbody input[name="id[]"]:checked)) .action-select {
+      display: none;
     }
   }
 </style>

@@ -45,9 +45,39 @@
         }
       }
 
+      /* Pico's wide buttons leave little room for the name on small screens. */
+      tfoot button {
+        --pico-form-element-spacing-horizontal: 0.75rem;
+        white-space: nowrap;
+      }
+
       .credentials-empty {
         text-align: center;
         padding: var(--pico-spacing);
+      }
+
+      @media (max-width: 48rem) {
+        .credential-created {
+          display: none;
+        }
+
+        .credential-meta {
+          display: block;
+          color: var(--pico-muted-color);
+        }
+
+        .credential-action {
+          padding-inline: 0;
+
+          a,
+          button {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            width: var(--touch-target);
+            min-height: var(--touch-target);
+          }
+        }
       }
     }
   }

@@ -91,6 +91,11 @@
   </div>
   {% else if mime.subtype() == "pdf" %}
   <embed src="/{{ username }}/raw/{{ file.rel_path }}" type="application/pdf" width="100%" height="600px" />
+  <section class="pdf-open" aria-label="Open PDF">
+    <h2>{{ file.name }}</h2>
+    <a role="button" href="/{{ username | urlencode }}/raw/{{ file.rel_path | urlencode }}" target="_blank"
+      rel="noopener">Open PDF</a>
+  </section>
   {% else if self.uses_office_preview() %}
   <iframe class="office-preview" src="/{{ username | urlencode }}/office/{{ file.rel_path | urlencode }}"
     title="Office editor for {{ file.name }}" referrerpolicy="no-referrer"></iframe>
@@ -274,6 +279,35 @@
 
     .office-preview {
       border: 0;
+    }
+
+    .pdf-open {
+      display: none;
+      margin: auto;
+      padding: var(--pico-spacing);
+      text-align: center;
+      overflow-wrap: anywhere;
+    }
+
+    /* Phones and tablets show only the first page of an embedded PDF, or nothing. */
+    @media (pointer: coarse) {
+      embed {
+        display: none;
+      }
+
+      .pdf-open {
+        display: block;
+      }
+    }
+
+    @media (max-width: 48rem) {
+      .download-preview {
+        padding: var(--pico-spacing);
+      }
+
+      label.media-wrapper:not(:has(input:checked)) {
+        padding-inline: 0.5rem;
+      }
     }
   }
 

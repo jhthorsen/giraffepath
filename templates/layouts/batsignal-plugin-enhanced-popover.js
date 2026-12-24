@@ -26,6 +26,7 @@
       this.scheduleHide(popover, 200)
     })
     ctx.listen(popover, 'pointerleave', (evt) => {
+      if (evt.pointerType === 'touch') return // Lifting the finger is not leaving
       if (evt.relatedTarget instanceof Node && (popover.contains(evt.relatedTarget)
         || state.trigger?.contains(evt.relatedTarget))) return
       this.scheduleHide(popover, 250, true)
@@ -68,6 +69,7 @@
     /** @param {FocusEvent|PointerEvent} evt */
     const leave = (evt) => {
       if (state.trigger !== el) return
+      if (evt instanceof PointerEvent && evt.pointerType === 'touch') return
       if (evt.relatedTarget instanceof Node && (popover.contains(evt.relatedTarget)
         || el.contains(evt.relatedTarget))) return
       this.scheduleHide(popover, evt.type === 'focusout' ? 200 : 250, evt.type === 'pointerleave')
@@ -75,7 +77,12 @@
     el.setAttribute('aria-controls', popover.id)
     el.setAttribute('aria-expanded', String(state.trigger === el && popover.matches(':popover-open')))
 
-    if (events.includes('click') && el.tagName !== 'BUTTON') ctx.listen(el, 'click', show)
+    if (el.tagName === 'BUTTON') {
+      // The browser opens the popover, but not every browser tells which button did it.
+      ctx.listen(el, 'click', () => { state.trigger = el })
+    } else if (events.includes('click')) {
+      ctx.listen(el, 'click', show)
+    }
     if (events.includes('focus')) {
       if (el instanceof HTMLInputElement && ['checkbox', 'radio'].includes(el.type)) {
         ctx.listen(el, 'change', () => {

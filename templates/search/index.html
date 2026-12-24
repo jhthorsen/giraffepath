@@ -13,6 +13,14 @@
 
 {% block search_directory %}{{ directory | urlencode }}{% endblock %}
 
+{% block status_bar %}
+{% if !query.is_empty() %}
+<footer class="status-bar">
+  {{ results.len() }} results shown — {% include "partials/file_summary.html" %}
+</footer>
+{% endif %}
+{% endblock %}
+
 {% block browser_content %}
 <main aria-labelledby="search_title">
   <h1 id="search_title" class="offscreen">Search {{ username }}'s files</h1>
@@ -59,7 +67,8 @@
           </td>
           <td class="name">
             <a href="/{{ username | urlencode }}/{% if result.file.is_dir %}browse{% else %}blob{% endif %}/{{ result.file.rel_path | urlencode }}"
-              title="{{ result.file.name }}">{% for part in result.name %}{% if part.is_match %}<mark>{{ part.text }}</mark>{% else %}{{ part.text }}{% endif %}{% endfor %}</a>
+              title="{{ result.file.name }}">{% for part in result.name %}{% if part.is_match %}<mark>{{ part.text }}</mark>{% else %}{{ part.text }}{% endif %}{% endfor %}
+              <small class="file-meta small-screen-only">{% if !result.file.is_dir %}{{ result.file.size_human() }} · {% endif %}{{ result.file.mtime_human() }}</small></a>
             {% if !result.parent.is_empty() %}
             <a href="/{{ username | urlencode }}/browse/{{ result.parent | urlencode }}" class="directory">{{
               result.parent }}</a>
@@ -94,11 +103,6 @@
     </table>
     {% endif %}
   </section>
-  {% if !query.is_empty() %}
-  <footer class="status-bar">
-    {{ results.len() }} results shown — {% include "partials/file_summary.html" %}
-  </footer>
-  {% endif %}
 </main>
 
 {% endblock %}

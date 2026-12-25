@@ -400,11 +400,6 @@
       padding-inline: 0.15rem;
       white-space: nowrap;
     }
-
-    /* Pico underlines everything with a tooltip */
-    .action-select .read-only {
-      border-bottom: 0;
-    }
   }
 
   @media not all and (max-width: 48rem) {
@@ -622,21 +617,6 @@
         transition: 0.15s ease-out;
         transition-property: opacity, transform, visibility;
       }
-    }
-
-    /* Pico centers tooltips, which would cut off those next to the edges of the screen. */
-    .browser-shell :is([role="toolbar"]>:first-child, nav>ul>li:last-child [data-tooltip], .browser-action-paste)::before {
-      --pico-tooltip-slide-to: translate(0, -0.25rem) !important;
-      transform: translate(0, 0.75rem) !important;
-    }
-
-    .browser-shell [role="toolbar"]>:first-child::before {
-      left: 0 !important;
-    }
-
-    .browser-shell>nav :is(li:last-child [data-tooltip], .browser-action-paste)::before {
-      right: 0;
-      left: auto !important;
     }
 
     .browser-files,

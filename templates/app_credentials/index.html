@@ -29,9 +29,9 @@
     <thead>
       <tr>
         <th scope="col">Username</th>
-        <th scope="col" class="credential-action align-center"><abbr data-tooltip="Access Control List">ACL</abbr></th>
-        <th scope="col" class="credential-action align-center"><abbr data-tooltip="Delete">D</abbr></th>
-        <th scope="col" class="credential-action align-center"><abbr data-tooltip="Regenerate">R</abbr></th>
+        <th scope="col" class="credential-action align-center"><abbr title="Access Control List">ACL</abbr></th>
+        <th scope="col" class="credential-action align-center"><abbr title="Delete">D</abbr></th>
+        <th scope="col" class="credential-action align-center"><abbr title="Regenerate">R</abbr></th>
         <th scope="col" class="credential-created">Created</th>
       </tr>
     </thead>
@@ -85,7 +85,7 @@
               <input type="text" name="connection_id" required aria-label="Connection ID"
                 pattern="[a-z0-9][a-z0-9_\-]{0,63}" maxlength="64" autocomplete="off" autocapitalize="none"
                 spellcheck="false" placeholder="e.g. macbook_finder"
-                title="1–64 lowercase letters, digits, underscores or hyphens; start with a letter or digit." on:load
+                title="1–64 lowercase letters, digits, underscores or hyphens; start with a letter or digit." data-title-keep on:load
                 on:input="
                 const value = el.value.replace(/[A-Z]/g, char => char.toLowerCase()).replaceAll(' ', '_')
                 if (value !== el.value) {

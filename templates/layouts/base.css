@@ -232,6 +232,31 @@ ul[popover] {
   }
 }
 
+#tooltip {
+  inset: auto;
+  width: max-content;
+  max-width: min(24rem, calc(100vw - 1rem));
+  margin: 0.25rem;
+  padding: 0.25rem 0.5rem;
+  border: 0;
+  border-radius: var(--pico-border-radius);
+  background: var(--pico-tooltip-background-color);
+  color: var(--pico-tooltip-color);
+  font-size: 0.875rem;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+  position-area: top;
+  position-try-fallbacks: flip-block, top span-left, top span-right, bottom span-left, bottom span-right;
+
+  @media (prefers-reduced-motion: no-preference) {
+    transition: opacity 0.15s ease-out;
+
+    @starting-style {
+      opacity: 0;
+    }
+  }
+}
+
 #breadcrumbs {
   min-width: 0;
   overflow-x: auto;

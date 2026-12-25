@@ -69,7 +69,7 @@
   <section class="markdown-preview" aria-label="Markdown preview">{{ self.markdown_html() | safe }}</section>
   {% else if mime.type_() == "image" %}
   <label class="media-wrapper">
-    <input type="checkbox" class="offscreen" title="Click to view full size">
+    <input type="checkbox" class="offscreen" title="Click to view full size" data-title-keep>
     <img src="/{{ username }}/raw/{{ file.rel_path }}" alt="Picture of {{ file.name }}">
   </label>
   {% else if mime.type_() == "audio" %}
@@ -98,7 +98,7 @@
   </section>
   {% else if self.uses_office_preview() %}
   <iframe class="office-preview" src="/{{ username | urlencode }}/office/{{ file.rel_path | urlencode }}"
-    title="Office editor for {{ file.name }}" referrerpolicy="no-referrer"></iframe>
+    title="Office editor for {{ file.name }}" data-title-keep referrerpolicy="no-referrer"></iframe>
   {% else %}
   <em>Can't display {{ mime }}.</em>
   {% endif %}

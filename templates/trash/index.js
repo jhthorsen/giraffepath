@@ -17,7 +17,7 @@ function renderTrashForms() {
 
   $('.trash-action-restore, .trash-action-delete', (i) => {
     i.disabled = selected === 0
-    i.dataset.tooltip = i.ariaLabel = i.ariaLabel.replace(/\d+/, selected)
+    i.title = i.ariaLabel = i.ariaLabel.replace(/\d+/, selected)
   })
 
   const $count = $('#trash_files_action .count')

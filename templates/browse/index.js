@@ -301,13 +301,13 @@ function renderBrowserForms() {
 
   $('.browser-action-copy, .browser-action-move, .browser-action-trash', (i) => {
     i.disabled = selected === 0
-    i.dataset.tooltip = i.ariaLabel = i.ariaLabel.replace(/\d+/, selected)
+    i.title = i.ariaLabel = i.ariaLabel.replace(/\d+/, selected)
   })
 
   const marked = browserSelection.marked
   $('.browser-action-paste', (i) => {
     i.disabled = selected > 0 || marked.length === 0
-    i.dataset.tooltip = i.ariaLabel = i.ariaLabel.replace(/\d+/, marked.length)
+    i.title = i.ariaLabel = i.ariaLabel.replace(/\d+/, marked.length)
   })
 
   const $count = $('#browser_files_action .count')

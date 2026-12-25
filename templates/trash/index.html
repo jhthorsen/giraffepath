@@ -6,12 +6,12 @@
 {% block nav_items %}
 <li>
   <button form="trash_form" type="submit" name="operation" value="restore" disabled on:load
-    class="trash-action-restore" aria-label="Restore 0 items" data-placement="bottom"><span class="icon"
+    class="trash-action-restore" aria-label="Restore 0 items"><span class="icon"
       aria-hidden="true">&#xf0e2;</span></button>
 </li>
 <li>
   <button form="trash_form" type="submit" name="operation" value="delete" data-confirm="Permanently delete the selected items?" disabled on:load
-    class="trash-action-delete" aria-label="Delete 0 items permanently" data-placement="bottom"><span class="icon"
+    class="trash-action-delete" aria-label="Delete 0 items permanently"><span class="icon"
       aria-hidden="true">&#xf014;</span></button>
 </li>
 <li>
@@ -75,10 +75,10 @@
 
   <div id="trash_files_action" popover="auto" role="toolbar" aria-label="Actions" on:load>
     <button form="trash_form" type="submit" name="operation" value="restore" disabled class="trash-action-restore"
-      aria-label="Restore 0 items" data-placement="bottom"><span class="icon"
+      aria-label="Restore 0 items"><span class="icon"
         aria-hidden="true">&#xf0e2;</span></button>
     <button form="trash_form" type="submit" name="operation" value="delete" data-confirm="Permanently delete the selected items?" disabled class="trash-action-delete"
-      aria-label="Delete 0 items permanently" data-placement="bottom"><span class="icon"
+      aria-label="Delete 0 items permanently"><span class="icon"
         aria-hidden="true">&#xf014;</span></button>
     <span class="count">0 items</span>
   </div>

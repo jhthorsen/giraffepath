@@ -27,7 +27,7 @@
     class="notification-area">
     <template>
       <article class="notification" role="group">
-        <button type="button" class="notification-dismiss link" aria-label="Dismiss notification">×</button>
+        <button type="button" class="notification-dismiss link" aria-label="Dismiss notification" title="Dismiss">×</button>
         <div class="notification-header">
           <p class="notification-text" role="status"></p>
         </div>
@@ -37,6 +37,7 @@
     </template>
     <p class="notification-overflow" hidden></p>
   </aside>
+  <div id="tooltip" popover="manual" role="tooltip" data-swap="keep" on:load></div>
   <script type="text/plain" data-batsignal-plugin="notifications">
     {% include "layouts/batsignal-plugin-notifications.js" %}
   </script>
@@ -45,6 +46,9 @@
   </script>
   <script type="text/plain" data-batsignal-plugin="enhanced-popover">
     {% include "layouts/batsignal-plugin-enhanced-popover.js" %}
+  </script>
+  <script type="text/plain" data-batsignal-plugin="tooltip">
+    {% include "layouts/batsignal-plugin-tooltip.js" %}
   </script>
 
   {% if ctx.csr == false %}

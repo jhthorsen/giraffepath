@@ -4,7 +4,7 @@
 {% import "partials/file_icon.html" as macros %}
 {% macro browser_action_button(name, shortcut) %}
 <button type="button" disabled class="browser-action-{{ name }}" aria-label="{{ name | capitalize }} 0 files"
-  data-placement="bottom" on:load on:click="markSelectedFiles('{{ name }}')" {% if
+  on:load on:click="markSelectedFiles('{{ name }}')" {% if
   shortcut !="" %}data-kbd="{{ shortcut }}:browserAction{{ name | capitalize }}" {% endif %}><span class="icon"
     aria-hidden="true">{% if name ==
     "move" %}&#xf0c4;{% else %}&#xf0c5;{% endif %}</span></button>
@@ -20,7 +20,7 @@
     data-move-action="/{{ username | urlencode }}/actions/move_to/{{ rel_dir | urlencode }}" on:load
     on:submit="browserSelection.clear()">
     <button type="submit" disabled class="browser-action-paste" aria-label="Paste 0 files here" on:load
-      data-placement="bottom" data-kbd="p:browserActionPaste"><span class="icon"
+      data-kbd="p:browserActionPaste"><span class="icon"
         aria-hidden="true">&#xf0ea;</span></button>
   </form>
 </li>
@@ -29,7 +29,7 @@
     method="post" on:load data-confirm="Are you sure you want to move {count} files to the trash?"
     data-confirm-count="tbody input[type=checkbox][name='id[]']:checked">
     <button form="browser_trash_form" type="submit" disabled class="browser-action-trash" on:load
-      aria-label="Trash 0 files" data-placement="bottom" data-kbd="meta+backspace,delete:browserActionTrash"><span
+      aria-label="Trash 0 files" data-kbd="meta+backspace,delete:browserActionTrash"><span
         class="icon" aria-hidden="true">&#xf014;</span></button>
   </form>
 </li>
@@ -102,8 +102,7 @@
           data-download-url="/{{ username | urlencode }}/raw/{{ file.rel_path | urlencode }}?dl=true">
           <td class="action-select">
             {% if read_only %}
-            <span class="icon read-only" role="img" aria-label="Read-only" data-tooltip="Read-only"
-              data-placement="right">&#xf023;</span>
+            <span class="icon read-only" role="img" aria-label="Read-only" title="Read-only">&#xf023;</span>
             {% else %}
             <input type="checkbox" form="browser_trash_form" name="id[]" value="{{ file.rel_path }}"
               aria-label="Select {{ file.name }}" on:load on:change="renderBrowserForms()">
@@ -127,7 +126,7 @@
               <small class="file-meta small-screen-only">{% if !file.is_dir %}{{ file.size_human() }} · {% endif %}{{ file.mtime_human() }}{% if read_only %} · Read-only{% endif %}</small></a>
           </td>
           <td class="action-menu">
-            <button type="button" popovertarget="file_menu" aria-label="Actions for {{ file.name }}" on:load
+            <button type="button" popovertarget="file_menu" aria-label="Actions for {{ file.name }}" title="Actions" on:load
               on:click="prepareFileMenu(el.closest('tr'))"><span class="icon" aria-hidden="true">&#xf142;</span></button>
           </td>
           <td class="size">{{ file.size_human() }}</td>
@@ -147,7 +146,7 @@
     {{ browser_action_button("copy", "") }}
     {{ browser_action_button("move", "") }}
     <button form="browser_trash_form" type="submit" disabled class="browser-action-trash"
-      aria-label="Trash 0 files" data-placement="bottom"><span class="icon" aria-hidden="true">&#xf014;</span></button>
+      aria-label="Trash 0 files"><span class="icon" aria-hidden="true">&#xf014;</span></button>
     <span class="count">0 files</span>
   </div>
 

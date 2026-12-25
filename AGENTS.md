@@ -44,6 +44,7 @@
 ## HTML validation
 - Use aria attributes where it makes sense.
 - Use data attributes where it makes sense, but prefer standard attributes.
+- Use `title` for tooltips; the tooltip plugin shows it and names elements that have no other name for screen readers. Write an `aria-label` only when the name should differ from the `title`. Add `data-title-keep` where the browser needs the `title` itself, such as on an `iframe`.
 
 ## JavaScript validation
 - These rules apply to application-authored JavaScript, not vendored or minified files.

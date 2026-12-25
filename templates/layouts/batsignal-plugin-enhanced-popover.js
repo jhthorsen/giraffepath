@@ -117,7 +117,7 @@
    * @returns {void}
    */
   init(el, ctx) {
-    if (!(el instanceof HTMLElement)) return
+    if (!(el instanceof HTMLElement) || el.role === 'tooltip') return // The tooltip plugin handles it
     const isPopover = el.hasAttribute('popover')
     const target = el.getAttribute('popovertarget')
     if (!isPopover && !target) return

@@ -6,27 +6,12 @@
  */
 function onBrowserMenuLoad(ctx) {
   const smallScreen = matchMedia('(max-width: 48rem)')
-  placeBrowserTooltips(smallScreen.matches)
-  ctx.listen(smallScreen, 'change', () => {
-    placeBrowserTooltips(smallScreen.matches)
-    toggleBrowserMenu(false)
-  })
+  ctx.listen(smallScreen, 'change', () => toggleBrowserMenu(false))
 }
 
 /** @returns {void} */
 function closeBrowserMenu() {
   toggleBrowserMenu(false)
-}
-
-/**
- * Shows the tooltips of the actions above them when they are at the bottom of the screen.
- * @param {boolean} smallScreen
- * @returns {void}
- */
-function placeBrowserTooltips(smallScreen) {
-  for (const $action of document.querySelectorAll('.browser-shell :is(nav, [role="toolbar"]) [data-placement]')) {
-    $action.dataset.placement = smallScreen ? 'top' : 'bottom'
-  }
 }
 
 /**

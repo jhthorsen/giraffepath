@@ -53,8 +53,8 @@
           <th scope="col" class="file-icon"><span class="offscreen">Type</span></th>
           <th scope="col" class="name">Name</th>
           <th scope="col" class="size">Size</th>
-          <th scope="col" class="action-download"><abbr data-tooltip="Download">D</abbr></th>
-          <th scope="col" class="action-bookmark"><abbr data-tooltip="Bookmark">B</abbr></th>
+          <th scope="col" class="action-download"><abbr title="Download">D</abbr></th>
+          <th scope="col" class="action-bookmark"><abbr title="Bookmark">B</abbr></th>
           <th scope="col" class="time">Changed</th>
         </tr>
       </thead>
@@ -81,7 +81,7 @@
           <td class="action-download">
             {% if !result.file.is_dir %}
             <a href="/{{ username | urlencode }}/raw/{{ result.file.rel_path | urlencode }}?dl=true"
-              aria-label="Download {{ result.file.name }}"><span class="icon" aria-hidden="true">&#xf019;</span></a>
+              aria-label="Download {{ result.file.name }}" title="Download"><span class="icon" aria-hidden="true">&#xf019;</span></a>
             {% endif %}
           </td>
           <td class="action-bookmark">
@@ -89,6 +89,7 @@
               action="/{{ username | urlencode }}/bookmarks/{{ result.file.rel_path | urlencode }}?return_to={{ return_to | urlencode }}">
               <button type="button"
                 aria-label="{% if bookmarked_paths.contains(&result.file.rel_path) %}Remove bookmark for{% else %}Add bookmark for{% endif %} {{ result.file.name }}"
+                title="{% if bookmarked_paths.contains(&result.file.rel_path) %}Remove bookmark{% else %}Add bookmark{% endif %}"
                 on:load
                 on:click="ctx.fetch(el.form.action, {method: '{% if bookmarked_paths.contains(&result.file.rel_path) %}DELETE{% else %}POST{% endif %}'}).then(response => { if (response?.ok) ctx.dispatch(document.getElementById('browser_locations'), 'refresh-bookmarks') })"><span
                   class="icon" aria-hidden="true">{% if bookmarked_paths.contains(&result.file.rel_path) %}&#xf02e;{%

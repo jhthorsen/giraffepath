@@ -165,7 +165,7 @@ To build the image yourself, run `podman build -t giraffepath .` and use `localh
 
 #### Publishing images
 
-[`.github/workflows/container.yml`](.github/workflows/container.yml) builds the image for `linux/amd64` on GitHub and pushes it to `ghcr.io/<owner>/<repository>`. It needs no secrets.
+[`.github/workflows/container.yml`](.github/workflows/container.yml) builds the image for `linux/amd64` on GitHub and pushes it to `ghcr.io/<owner>/<repository>`. It needs no secrets. The compiled dependencies are kept in the tag `build-cache`, which is not an image to run, and are only rebuilt when `Cargo.toml` (other than the version), `Cargo.lock` or the Rust image changes.
 
 | Push | Image tags |
 | --- | --- |

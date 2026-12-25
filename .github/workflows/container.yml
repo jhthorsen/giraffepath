@@ -1,5 +1,8 @@
 # Builds the container image and pushes it to ghcr.io/<owner>/<repository>:
 # "latest" from the branch latest, and "v1" and "v1.2.3" from the tag v1.2.3.
+#
+# "build-cache" is not an image to run. It holds the compiled dependencies, which all branches
+# and tags reuse until Cargo.toml, Cargo.lock or the Rust image changes.
 name: Container
 
 on:
@@ -36,12 +39,20 @@ jobs:
             type=raw,value=latest,enable=${{ github.ref == 'refs/heads/latest' }}
             type=semver,pattern={{raw}}
             type=semver,pattern=v{{major}},enable=${{ !contains(github.ref_name, '-') }}
-      - uses: docker/build-push-action@v7
+      - name: Build the dependencies, or reuse them from build-cache
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          target: dependencies
+          platforms: linux/amd64
+          cache-from: type=registry,ref=ghcr.io/${{ github.repository }}:build-cache
+          cache-to: type=registry,ref=ghcr.io/${{ github.repository }}:build-cache,mode=max
+      - name: Build and push the image
+        uses: docker/build-push-action@v7
         with:
           context: .
           platforms: linux/amd64
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-from: type=registry,ref=ghcr.io/${{ github.repository }}:build-cache

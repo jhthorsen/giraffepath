@@ -4,8 +4,7 @@
 {% import "partials/file_icon.html" as macros %}
 {% macro browser_action_button(name, shortcut) %}
 <button type="button" disabled class="browser-action-{{ name }}" aria-label="{{ name | capitalize }} 0 files"
-  data-tooltip-clicked="Marked" data-placement="bottom" on:load on:focus="tooltipClicked(el, false)"
-  on:mouseover="tooltipClicked(el, false)" on:click="tooltipClicked(el);browserSelection.mark('{{ name }}')" {% if
+  data-placement="bottom" on:load on:click="markSelectedFiles('{{ name }}')" {% if
   shortcut !="" %}data-kbd="{{ shortcut }}:browserAction{{ name | capitalize }}" {% endif %}><span class="icon"
     aria-hidden="true">{% if name ==
     "move" %}&#xf0c4;{% else %}&#xf0c5;{% endif %}</span></button>

@@ -146,8 +146,7 @@ function browserActionTrash(el, evt) {
  */
 function browserClearSelection(_el, evt) {
   evt.preventDefault()
-  $('tbody input[type="checkbox"][name="id[]"]', (i) => i.checked = false)
-  renderBrowserForms()
+  deselectBrowserFiles()
 }
 
 /**
@@ -242,6 +241,26 @@ function browserToggleSelection(_el, evt) {
   checkbox.dispatchEvent(new Event('change', {bubbles: true}))
 }
 
+/**
+ * Also closes the toolbar, which moves focus back to where it was.
+ * @returns {void}
+ */
+function deselectBrowserFiles() {
+  $('tbody input[type="checkbox"][name="id[]"]', (i) => i.checked = false)
+  renderBrowserForms()
+  $('#browser_files_action').hidePopover()
+}
+
+/**
+ * Remembers the selected files for a later paste.
+ * @param {BrowserOperation} operation
+ * @returns {void}
+ */
+function markSelectedFiles(operation) {
+  browserSelection.mark(operation)
+  deselectBrowserFiles()
+}
+
 /** @returns {void} */
 function renderBrowserForms() {
   const selected = browserSelection.selected().length
@@ -314,22 +333,5 @@ function toggleBrowserRename($tr, edit) {
     $input.focus()
     $input.select()
     $($tr, 'td.action-rename .icon').textContent = '\uf00c'
-  }
-}
-
-/**
- * @param {HTMLElement} el
- * @param {boolean} [clicked=true]
- * @returns {void}
- */
-function tooltipClicked(el, clicked = true) {
-  if (clicked) {
-    if (el.dataset.tooltip === el.dataset.tooltipClicked) return
-    el.dataset.tooltipOriginal = el.dataset.tooltip
-    el.dataset.tooltip = el.dataset.tooltipClicked
-    el.dataset.x = el.dataset.tooltipClicked
-  } else if (el.dataset.tooltipOriginal) {
-    el.dataset.tooltip = el.dataset.tooltipOriginal
-    delete el.dataset.tooltipOriginal
   }
 }

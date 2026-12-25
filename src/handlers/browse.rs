@@ -14,6 +14,8 @@ pub struct Page {
     rel_dir: String,
     bookmarked_paths: Vec<String>,
     upload_csrf: String,
+    /// Whether files and folders can be added to the directory.
+    can_create: bool,
     /// Listed entries that cannot be changed, shown with a padlock.
     read_only_paths: HashSet<String>,
 }
@@ -51,6 +53,8 @@ pub async fn browse(
         .filter(|file| !home.can_access(FsPath::new(&file.rel_path), Access::Write))
         .map(|file| file.rel_path.clone())
         .collect();
+    // Creating checks the new path, and a rule may cover the contents but not the directory.
+    let can_create = home.can_access(&FsPath::new(&rel_dir).join("New folder"), Access::Write);
     let summary = crate::models::file_entry::FileSummary::from_entries(files.iter());
 
     let page = Page {
@@ -60,6 +64,7 @@ pub async fn browse(
         rel_dir,
         bookmarked_paths,
         upload_csrf,
+        can_create,
         read_only_paths,
         files,
         summary,

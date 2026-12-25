@@ -16,6 +16,8 @@
       aria-hidden="true">&#xf00d;</span></a></li>
 {% endblock %}
 
+{% block search_directory %}{{ self.parent_directory() | urlencode }}{% endblock %}
+
 {% block browser_content %}
 <main class="blob-page" on:load data-kbd="Escape:handleBlobPageEscape" data-kbd-go-back="h,ArrowLeft">
   <header class="offscreen">

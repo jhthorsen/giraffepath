@@ -1,41 +1,38 @@
-<aside id="file_browser_sidebar" aria-label="Browse locations" on:load
+<div id="browser_locations" on:load
   on:refresh-bookmarks="ctx.fetch('/{{ username | urlencode }}/bookmarks?sidebar=true')">
-  {% include "partials/sidebar_brand.html" %}
-  <nav>
-    <ul>
-      <li><a href="/{{ username | urlencode }}/browse"><span class="icon" aria-hidden="true">&#xf015;</span>Home</a>
-      </li>
-      {% for location in common_locations %}
-      <li>
-        <a href="/{{ username | urlencode }}/browse/{{ location.rel_path | urlencode }}"><span class="icon"
-            aria-hidden="true">{%- match location.name.as_str() -%}
-            {%- when "Desktop" -%}&#xf108;
-            {%- when "Documents" -%}&#xf0f6;
-            {%- when "Downloads" -%}&#xf019;
-            {%- when "Music" -%}&#xf001;
-            {%- when "Pictures" -%}&#xf03e;
-            {%- when "Videos" -%}&#xf03d;
-            {%- else -%}&#xf07b;
-            {%- endmatch -%}</span>{{ location.name }}</a>
-      </li>
-      {% endfor %}
-    </ul>
+  <ul>
+    <li><a href="/{{ username | urlencode }}/browse"><span class="icon" aria-hidden="true">&#xf015;</span>Home</a>
+    </li>
+    {% for location in common_locations %}
+    <li>
+      <a href="/{{ username | urlencode }}/browse/{{ location.rel_path | urlencode }}"><span class="icon"
+          aria-hidden="true">{%- match location.name.as_str() -%}
+          {%- when "Desktop" -%}&#xf108;
+          {%- when "Documents" -%}&#xf0f6;
+          {%- when "Downloads" -%}&#xf019;
+          {%- when "Music" -%}&#xf001;
+          {%- when "Pictures" -%}&#xf03e;
+          {%- when "Videos" -%}&#xf03d;
+          {%- else -%}&#xf07b;
+          {%- endmatch -%}</span>{{ location.name }}</a>
+    </li>
+    {% endfor %}
+  </ul>
 
-    {% if !bookmarked_directories.is_empty() %}
-    <ul>
-      {% for location in bookmarked_directories %}
-      <li>
-        <a href="/{{ username | urlencode }}/browse/{{ location.rel_path | urlencode }}"><span class="icon"
-            aria-hidden="true">&#xf02e;</span>{{ location.name }}</a>
-      </li>
-      {% endfor %}
-    </ul>
-    {% endif %}
-    <ul>
-      <li><a href="/{{ username | urlencode }}/trash"><span class="icon" aria-hidden="true">&#xf1f8;</span>Trash</a>
-      </li>
-      <li><a href="/{{ username | urlencode }}/account"><span class="icon" aria-hidden="true">&#xf007;</span>Account</a>
-      </li>
-    </ul>
-  </nav>
-</aside>
+  {% if !bookmarked_directories.is_empty() %}
+  <ul>
+    {% for location in bookmarked_directories %}
+    <li>
+      <a href="/{{ username | urlencode }}/browse/{{ location.rel_path | urlencode }}"><span class="icon"
+          aria-hidden="true">&#xf02e;</span>{{ location.name }}</a>
+    </li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+  <ul>
+    <li><a href="/{{ username | urlencode }}/trash"><span class="icon" aria-hidden="true">&#xf1f8;</span>Trash</a>
+    </li>
+    <li><a href="/{{ username | urlencode }}/account"><span class="icon" aria-hidden="true">&#xf007;</span>Account</a>
+    </li>
+  </ul>
+</div>

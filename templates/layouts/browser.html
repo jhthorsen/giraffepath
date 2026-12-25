@@ -8,18 +8,30 @@
       {% block nav_items %}{% endblock %}
     </ul>
   </nav>
-  <aside id="file_browser_sidebar" data-swap="keep" data-src="/{{ username | urlencode }}/bookmarks?sidebar=true"
-    aria-label="Browse locations" on:load="ctx.fetch(el.dataset.src)" on:refresh-bookmarks="ctx.fetch(el.dataset.src)">
+  <aside id="file_browser_sidebar" aria-label="Menu">
     {% include "partials/sidebar_brand.html" %}
     <nav>
-      <p class="placeholder">Loading locations…</p>
       <ul>
-        <li><a href="/{{ username | urlencode }}/trash"><span class="icon" aria-hidden="true">&#xf1f8;</span>Trash</a>
-        </li>
-        <li><a href="/{{ username | urlencode }}/account"><span class="icon"
-              aria-hidden="true">&#xf007;</span>Account</a>
+        <li><a href="/{{ username | urlencode }}/search?directory={% block search_directory %}{% endblock %}"><span
+              class="icon" aria-hidden="true">&#xf002;</span>Search</a></li>
+        <li>
+          {% block add_action %}
+          <button type="button" disabled><span class="icon" aria-hidden="true">&#xf055;</span>Add</button>
+          {% endblock %}
         </li>
       </ul>
+      <!-- Kept between pages. Keep the attributes in sync with bookmarks/sidebar.html. -->
+      <div id="browser_locations" data-swap="keep" data-src="/{{ username | urlencode }}/bookmarks?sidebar=true"
+        on:load="ctx.fetch(el.dataset.src)" on:refresh-bookmarks="ctx.fetch(el.dataset.src)">
+        <p class="placeholder">Loading locations…</p>
+        <ul>
+          <li><a href="/{{ username | urlencode }}/trash"><span class="icon" aria-hidden="true">&#xf1f8;</span>Trash</a>
+          </li>
+          <li><a href="/{{ username | urlencode }}/account"><span class="icon"
+                aria-hidden="true">&#xf007;</span>Account</a>
+          </li>
+        </ul>
+      </div>
     </nav>
   </aside>
   {% block browser_content %}{% endblock %}
@@ -96,7 +108,8 @@
       }
     }
 
-    nav {
+    nav,
+    #browser_locations {
       display: flex;
       flex: 1;
       flex-direction: column;
@@ -106,17 +119,18 @@
       display: block;
       margin: 0;
       padding: 0;
+    }
 
-      &:not(:first-child) {
-        margin-top: 0.4rem;
-        padding-top: 0.4rem;
-        border-top: 1px solid var(--pico-muted-border-color);
-      }
+    #browser_locations,
+    #browser_locations>ul:not(:first-child) {
+      margin-top: 0.4rem;
+      padding-top: 0.4rem;
+      border-top: 1px solid var(--pico-muted-border-color);
+    }
 
-      &:last-child {
-        margin-top: auto;
-        margin-bottom: var(--pico-block-spacing-vertical);
-      }
+    #browser_locations>ul:last-child {
+      margin-top: auto;
+      margin-bottom: var(--pico-block-spacing-vertical);
     }
 
     li {
@@ -125,7 +139,10 @@
       list-style: none;
     }
 
-    a {
+    a,
+    label,
+    summary,
+    nav button {
       display: block;
       padding: 0.3rem 0.5rem;
       overflow: hidden;
@@ -139,8 +156,57 @@
       }
     }
 
-    a:hover {
+    a:hover,
+    summary:hover,
+    nav button:hover {
       background: color-mix(in srgb, var(--pico-primary) 8%, transparent);
+    }
+
+    /* Looks like the links, including the negative margins they get from Pico. */
+    summary,
+    nav button {
+      width: calc(100% + var(--pico-nav-link-spacing-horizontal) * 2);
+      margin: calc(var(--pico-nav-link-spacing-vertical) * -1) calc(var(--pico-nav-link-spacing-horizontal) * -1);
+      padding: 0.3rem 0.5rem !important;
+      border: 0;
+      color: var(--pico-primary);
+      text-align: left;
+
+      &:not(:hover) {
+        background: none;
+      }
+    }
+
+    /* Pico's dropdowns are made for a horizontal menu. */
+    details.dropdown {
+      display: block;
+      margin: 0;
+
+      summary {
+        height: auto;
+      }
+
+      ul {
+        margin-top: 0.5rem;
+      }
+
+      li {
+        padding: 0;
+      }
+
+      li :is(a, label) {
+        margin: 0;
+        padding: 0.6rem 1rem 0.6rem 0.6rem;
+        border-radius: 0;
+      }
+
+      label {
+        cursor: pointer;
+
+        &:focus-within {
+          background: var(--pico-dropdown-hover-background-color);
+        }
+      }
     }
 
     .placeholder {

@@ -124,6 +124,8 @@
   position(popover) {
     const source = this.state(popover).trigger
     if (!source?.isConnected || !popover.matches(':popover-open')) return
+    // Placed by CSS. An empty value means that the browser does not support it.
+    if ((getComputedStyle(popover).getPropertyValue('position-area') || 'none') !== 'none') return
     const anchor = source.getBoundingClientRect()
     const popup = popover.getBoundingClientRect()
     const desiredLeft = anchor.right + 4

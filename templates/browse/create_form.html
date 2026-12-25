@@ -1,0 +1,25 @@
+{% import "partials/file_icon.html" as macros %}
+<tr data-swap="prepend:.browser-page-files>tbody">
+  <td class="action-select">{{ macros::file_icon(kind.is_folder(), kind.extension().unwrap_or_default(), "") }}</td>
+  <td class="name">
+    <form method="post" data-history="none"
+      action="/{{ username | urlencode }}/create/{{ rel_dir | urlencode }}"
+      on:load on:keydown="if (evt.key === 'Escape') { evt.preventDefault(); el.closest('tr').remove() }">
+      <input type="hidden" name="csrf" value="{{ upload_csrf }}">
+      <input type="hidden" name="kind" value="{{ kind.as_str() }}">
+      <fieldset role="group">
+        <input type="text" name="name" value="{{ name }}" required maxlength="255" autocomplete="off"
+          aria-label="Name of the new file or folder"
+          on:load="el.focus(); el.setSelectionRange(0, el.value.search(/\.|$/))">
+        <button type="submit" aria-label="Create" title="Create">✓</button>
+        <button type="button" class="secondary" aria-label="Cancel" title="Cancel" on:load
+          on:click="el.closest('tr').remove()">✕</button>
+      </fieldset>
+    </form>
+  </td>
+  <td class="action-rename"></td>
+  <td class="action-bookmark"></td>
+  <td class="size"></td>
+  <td class="action-download"></td>
+  <td class="time"></td>
+</tr>

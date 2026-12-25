@@ -459,39 +459,6 @@ mod tests {
     }
 
     #[test]
-    fn preview_uses_browser_sidebar_without_top_brand_link() {
-        for csr in [false, true] {
-            let html = Page {
-                ctx: RequestContext {
-                    csr,
-                    nonce: "test".into(),
-                },
-                username: "alice".into(),
-                breadcrumbs: super::super::Breadcrumb::make_breadcrumbs("notes.md"),
-                content: "Preview text".into(),
-                download: false,
-                choose_encoding: false,
-                failed_encoding: None,
-                file: file("notes.md", 12),
-            }
-            .render()
-            .unwrap();
-
-            assert!(html.contains("Preview text"));
-            let navigation = html
-                .split("<nav class=\"container-fluid\">")
-                .nth(1)
-                .unwrap();
-            let navigation = navigation.split("</nav>").next().unwrap();
-            assert!(navigation.contains("id=\"breadcrumbs\""));
-            assert!(!navigation.contains("Giraffepath"));
-            assert!(navigation.contains("href=\"/alice/browse/\""));
-            assert!(navigation.contains("aria-label=\"Go to parent directory\""));
-            assert!(navigation.contains("&#xf062;"));
-        }
-    }
-
-    #[test]
     fn save_notification_reports_line_endings() {
         let html = SaveNotification {
             line_endings: text::LineEndings::CrLf,

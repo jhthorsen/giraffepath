@@ -12,11 +12,6 @@
 {% endmacro %}
 
 {% block nav_items %}
-<li>
-  <button type="button" aria-label="Create or upload" title="Create or upload" on:load
-    on:click="$('#create_dialog').showModal();$('#create_name').focus()"><span class="icon"
-      aria-hidden="true">&#xf055;</span></button>
-</li>
 <li>{{ browser_action_button("copy", "c") }}</li>
 <li>{{ browser_action_button("move", "m") }}</li>
 <li>
@@ -39,8 +34,33 @@
         class="icon" aria-hidden="true">&#xf014;</span></button>
   </form>
 </li>
-<li><a class="browser-search-link" href="/{{ username | urlencode }}/search?directory={{ rel_dir | urlencode }}"
-    aria-label="Search" title="Search"><span class="icon" aria-hidden="true">&#xf002;</span></a></li>
+{% endblock %}
+
+{% block search_directory %}{{ rel_dir | urlencode }}{% endblock %}
+
+{% block add_action %}
+{% if can_create %}
+<details class="dropdown" on:load on:click="if (evt.target.closest('a, label')) el.open = false">
+  <summary><span class="icon" aria-hidden="true">&#xf055;</span>Add</summary>
+  <ul>
+    <li><a href="/{{ username | urlencode }}/create/{{ rel_dir | urlencode }}?kind=folder" data-history="none"><span
+          class="icon" aria-hidden="true">&#xf07b;</span> Folder</a></li>
+    <li><a href="/{{ username | urlencode }}/create/{{ rel_dir | urlencode }}?kind=text" data-history="none"><span
+          class="icon" aria-hidden="true">&#xf0f6;</span> Text file</a></li>
+    <li><a href="/{{ username | urlencode }}/create/{{ rel_dir | urlencode }}?kind=document" data-history="none"><span
+          class="icon" aria-hidden="true">&#xf1c2;</span> Document</a></li>
+    <li><a href="/{{ username | urlencode }}/create/{{ rel_dir | urlencode }}?kind=spreadsheet" data-history="none"><span
+          class="icon" aria-hidden="true">&#xf1c3;</span> Spreadsheet</a></li>
+    <li><a href="/{{ username | urlencode }}/create/{{ rel_dir | urlencode }}?kind=presentation" data-history="none"><span
+          class="icon" aria-hidden="true">&#xf1c4;</span> Presentation</a></li>
+    <li><label><input type="file" class="offscreen" multiple on:load
+          on:change="onUploadFilePickerChange(evt, el, ctx)"><span class="icon"
+          aria-hidden="true">&#xf093;</span> Upload files</label></li>
+  </ul>
+</details>
+{% else %}
+<button type="button" disabled><span class="icon" aria-hidden="true">&#xf055;</span>Add <small>(read-only)</small></button>
+{% endif %}
 {% endblock %}
 
 {% block browser_content %}
@@ -113,7 +133,7 @@
               <button type="button"
                 aria-label="{% if bookmarked_paths.contains(&file.rel_path) %}Remove bookmark for{% else %}Add bookmark for{% endif %} {{ file.name }}"
                 on:load
-                on:click="evt.preventDefault(); ctx.fetch(el.form.action, {method: '{% if bookmarked_paths.contains(&file.rel_path) %}DELETE{% else %}POST{% endif %}'}).then(response => { if (response?.ok) ctx.dispatch(document.getElementById('file_browser_sidebar'), 'refresh-bookmarks') })"><span
+                on:click="evt.preventDefault(); ctx.fetch(el.form.action, {method: '{% if bookmarked_paths.contains(&file.rel_path) %}DELETE{% else %}POST{% endif %}'}).then(response => { if (response?.ok) ctx.dispatch(document.getElementById('browser_locations'), 'refresh-bookmarks') })"><span
                   class="icon" aria-hidden="true">{% if bookmarked_paths.contains(&file.rel_path) %}&#xf02e;{% else
                   %}&#xf097;{% endif %}</span></button>
             </form>
@@ -147,53 +167,6 @@
     <span class="count">0 files</span>
   </div>
 </main>
-
-<dialog id="create_dialog" aria-labelledby="create_dialog_title">
-  <article>
-    <header>
-      <h2 id="create_dialog_title">Create or upload</h2>
-    </header>
-    <form id="create_form" method="post"
-      action="/{{ username | urlencode }}/create{% if !rel_dir.is_empty() %}/{{ rel_dir | urlencode }}{% endif %}">
-      <input type="hidden" name="csrf" value="{{ upload_csrf }}">
-
-      <fieldset role="group">
-        <select name="kind" style="width:fit-content" on:load="el.value='folder'" on:change="
-          const elems = el.form.elements
-          elems.namedItem('name').placeholder = el.value == 'folder' ? 'Folder name' : 'File name'
-          elems.namedItem('ext').hidden = el.value == 'folder';
-          elems.namedItem('ext').value = $(el, `[value='${el.value}']`)?.dataset.ext ?? ''">
-          <option value="folder">Folder</option>
-          <option value="text" data-ext="txt">Text file</option>
-          <!-- option value="csv" data-ext="md">CSV</option -->
-          <option value="document" data-ext="docx">Document</option>
-          <option value="spreadsheet" data-ext="xlsx">Spreadsheet</option>
-          <option value="presentation" data-ext="pptx">Presentation</option>
-        </select>
-        <input type="text" name="name" placeholder="Folder name" required maxlength="255" autocomplete="off">
-        <input type="text" name="ext" hidden style="width:5rem">
-      </fieldset>
-    </form>
-
-    <hr>
-
-    <p>
-      Instead of creating a new file, you can also upload existing files to this directory.
-      You can drag and drop files into the file list or use the file picker below.
-    </p>
-
-    <label>
-      Choose files
-      <input type="file" multiple aria-label="Choose files to upload" on:load
-        on:change="onUploadFilePickerChange(evt, el, ctx);$('#dialog').close()">
-    </label>
-
-    <footer class="actions">
-      <button type="button" class="secondary" on:load on:click="el.closest('dialog').close()">Cancel</button>
-      <button form="create_form" type="submit">Create</button>
-    </footer>
-  </article>
-</dialog>
 
 <script nonce="{{ ctx.nonce }}">
   {% include "browse/index.js" %}

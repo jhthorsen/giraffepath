@@ -9,8 +9,8 @@
   <meta name="nonce" content="{{ ctx.nonce }}">
   <meta name="fetch-headers" content="'x-nonce':'{{ ctx.nonce }}'">
   <meta http-equiv="Content-Security-Policy" content="script-src 'self' 'unsafe-eval' 'nonce-{{ ctx.nonce }}'">
-  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
-  <link rel="stylesheet" href="/static/pico@2.css">
+  <link rel="icon" type="image/svg+xml" href="{{ crate::handlers::static_files::url("favicon.svg") }}">
+  <link rel="stylesheet" href="{{ crate::handlers::static_files::url("pico.css") }}">
   <!-- beautify ignore:start -->
   <style>
     {% include "layouts/base.css" %}
@@ -56,7 +56,7 @@
     {% include "layouts/navigation-guard.js" %}
   </script>
 
-  <script nonce="{{ ctx.nonce }}" src="/static/batsignal@8bec830.js"></script>
+  <script nonce="{{ ctx.nonce }}" src="{{ crate::handlers::static_files::url("batsignal.js") }}"></script>
   {% endif %}
   {% block extra_scripts %}{% endblock %}
 </body>

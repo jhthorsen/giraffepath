@@ -1,4 +1,6 @@
 use axum::routing::{any, get, head, post};
+use tower_http::compression::CompressionLayer;
+use tower_http::compression::predicate::{DefaultPredicate, NotForContentType, Predicate};
 
 mod account;
 mod acl;
@@ -12,7 +14,7 @@ mod create;
 mod office;
 mod raw;
 mod search;
-mod static_files;
+pub mod static_files;
 mod trash;
 mod upload;
 mod webdav;
@@ -24,7 +26,6 @@ pub fn routes(state: super::AppState) -> axum::Router {
     .route("/static/{file}", get(static_files::get))
     .route("/auth/callback", get(auth::callback))
     .route("/office/callback", post(office::callback))
-    .route("/office/file", get(office::file))
     .route("/{username}", get(browse::browse_from_root))
     .route("/{username}/", get(browse::browse_from_root))
     .route("/{username}/account", get(account::index))
@@ -56,6 +57,12 @@ pub fn routes(state: super::AppState) -> axum::Router {
     .route("/{username}/browse/{*file}", get(browse::browse))
     .route("/{username}/blob/{*file}", get(blob::get).post(blob::save).layer(axum::extract::DefaultBodyLimit::max(16 * 1024 * 1024)))
     .route("/{username}/office/{*file}", get(office::editor))
+    // Only the routes above are compressed. The ones below serve files, which can be large and
+    // support ranges.
+    .layer(CompressionLayer::new().compress_when(
+        DefaultPredicate::new().and(NotForContentType::const_new("font/")),
+    ))
+    .route("/office/file", get(office::file))
     .route("/{username}/raw/{*file}", get(raw::get))
     .route("/{username}/webdav", any(webdav::serve_from_root))
     .route("/{username}/webdav/", any(webdav::serve_from_root))

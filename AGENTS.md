@@ -41,6 +41,10 @@
 - Add custom behavior as an inert `<script type="text/plain" data-batsignal-plugin="name">` containing a plugin object expression. Put plugin scripts before the batsignal script for initial setup; implement `init(el, ctx)` for matching initialized elements. Do not expect a public batsignal `init` method; use `ctx.init(root)` for newly created DOM that needs initialization.
 - In attribute handlers, `ctx.fetch(url, options)` is batsignal’s fetch helper. It injects configured fetch headers and dispatches response events; HTML responses patch the document, so use a non-HTML response (such as 204) when the client will update or reload the page itself.
 
+## Static files
+- Link to static files in templates with `{{ crate::handlers::static_files::url("pico.css") }}`. The URL holds a hash of the content, so browsers can cache it forever.
+- Run `contrib/icon-font` after using a new icon. The served font holds only the icons found in `templates/`.
+
 ## HTML validation
 - Use aria attributes where it makes sense.
 - Use data attributes where it makes sense, but prefer standard attributes.

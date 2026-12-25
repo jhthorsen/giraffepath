@@ -1,0 +1,30 @@
+#!/usr/bin/env python3
+"""Creates static/nerd-font-symbols.woff2 from the full icon font in
+static/SymbolsNerdFontMono-Regular.ttf, with only the icons the templates use, since the
+full font is too large for phones. Run it after using a new icon.
+
+Needs `pip install fonttools brotli`."""
+import pathlib
+import re
+
+from fontTools import subset
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+ICON = re.compile(r"(?:&#x|\\u\{?)([0-9a-fA-F]{4,6})")
+
+icons = set()
+for path in (ROOT / "templates").rglob("*"):
+    if path.is_file():
+        icons |= {int(code, 16) for code in ICON.findall(path.read_text())}
+icons = sorted(i for i in icons if 0xE000 <= i <= 0xF8FF or i >= 0xF0000)
+
+options = subset.Options(flavor="woff2", layout_features=[], hinting=False)
+font = subset.load_font(ROOT / "static/SymbolsNerdFontMono-Regular.ttf", options)
+missing = [f"{i:x}" for i in icons if i not in font.getBestCmap()]
+if missing:
+    raise SystemExit(f"Not in the font: {' '.join(missing)}")
+subsetter = subset.Subsetter(options)
+subsetter.populate(unicodes=icons)
+subsetter.subset(font)
+subset.save_font(font, ROOT / "static/nerd-font-symbols.woff2", options)
+print(f"Wrote {len(icons)} icons")

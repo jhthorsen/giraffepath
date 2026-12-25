@@ -1,6 +1,6 @@
 @font-face {
   font-family: "Nerd Font Symbols";
-  src: url("/static/nerd-font-symbols.ttf") format("truetype");
+  src: url("{{ crate::handlers::static_files::url("nerd-font-symbols.woff2") }}") format("woff2");
 }
 
 :root {

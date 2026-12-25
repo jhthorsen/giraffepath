@@ -27,8 +27,12 @@ function toggleBrowserMenu(open) {
   const hadFocus = $menu.contains(document.activeElement)
   $menu.classList.add('is-animated')
   $menu.classList.toggle('is-open', open)
-  for (const $toggle of document.querySelectorAll('[aria-controls="file_browser_sidebar"]')) {
+  const $toggles = /** @type {HTMLElement[]} */ (
+    [...document.querySelectorAll('[aria-controls="file_browser_sidebar"]')]
+  )
+  for (const $toggle of $toggles) {
     $toggle.setAttribute('aria-expanded', String(open))
   }
-  if (!open && hadFocus) $('.menu-toggle').focus({preventScroll: true})
+  // The menu button is hidden next to the office editor, which leaves the logo.
+  if (!open && hadFocus) $toggles.findLast(($toggle) => $toggle.checkVisibility())?.focus({preventScroll: true})
 }

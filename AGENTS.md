@@ -6,6 +6,7 @@
 - Rust source lives in `src/`, HTML templates in `templates/`, and static assets in `static/`.
 - This project is not in production. Backward compatibility is not a concern; change APIs, data formats, routes, and configuration freely without migrations or compatibility shims.
 - Commit directly to the `main` branch when asked; do not create a feature branch first. Never push `main` (or any branch) without explicit permission.
+- Create git worktrees in `local/worktree/<name>`, which is gitignored, never in `.claude/`: run `git worktree add local/worktree/<name> -b <branch>` and work in that directory. Do not use tools that place worktrees in `.claude/worktrees`, such as Claude Code's `EnterWorktree` with a `name` or agents with `isolation: "worktree"`. Copy `.env` from the main checkout, since it is not in git.
 
 ## Setup and validation
 

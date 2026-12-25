@@ -60,7 +60,7 @@
         <tr>
           <th scope="col" class="action-select">
             <input type="checkbox" aria-label="Select all files" on:load on:change="
-            $(`tbody input[type=checkbox][name='id[]']:not(:disabled)`, i => i.checked = el.checked)
+            $(`tbody input[type=checkbox][name='id[]']`, i => i.checked = el.checked)
             renderBrowserForms()">
           </th>
           <th scope="col" class="name">Name</th>
@@ -73,14 +73,20 @@
       </thead>
       <tbody>
         {% for file in files %}
+        {% let read_only = read_only_paths.contains(file.rel_path.as_str()) %}
         <tr data-rel-path="{{ file.rel_path }}">
           <td class="action-select">
+            {% if read_only %}
+            <span class="icon read-only" role="img" aria-label="Read-only" data-tooltip="Read-only"
+              data-placement="right">&#xf023;</span>
+            {% else %}
             <input type="checkbox" form="browser_trash_form" name="id[]" value="{{ file.rel_path }}"
               popovertarget="browser_files_action" data-popover-events="focus hover" aria-label="Select {{ file.name }}"
-              on:load on:popover:beforeopen="if (!el.checked) evt.preventDefault()" on:change="renderBrowserForms()"
-              {% if denied_paths.contains(file.rel_path.as_str()) %}disabled{% endif %}>
+              on:load on:popover:beforeopen="if (!el.checked) evt.preventDefault()" on:change="renderBrowserForms()">
+            {% endif %}
           </td>
           <td class="name">
+            {% if !read_only %}
             <form action="/{{ username | urlencode }}/actions/move_to/{{ rel_dir | urlencode }}" method="post"
               data-rel-dir="{{ rel_dir }}" hidden>
               <input type="hidden" name="id[]" value="{{ file.rel_path }}">
@@ -88,28 +94,23 @@
                 autocomplete="off" required on:load on:blur="toggleBrowserRename(el.closest('tr'), false)"
                 on:keydown="if (evt.key === 'Escape') { evt.preventDefault(); abortBrowserRename(el.closest('tr')) }">
             </form>
-            {% if denied_paths.contains(file.rel_path.as_str()) %}
-            <span class="action-{% if file.is_dir %}browse{% else %}blob{% endif %} denied-entry" aria-disabled="true"
-              title="You do not have access to this {% if file.is_dir %}directory{% else %}file{% endif %}">
-              {{ macros::file_icon(file.is_dir, file.extension().unwrap_or_default().to_ascii_lowercase(), file.rel_path) }}
-              {{ file.name }} <span class="access-denied" aria-label="Access denied">&#128274;</span></span>
-            {% else %}
+            {% endif %}
             <a href="/{{ username | urlencode }}/{% if file.is_dir %}browse{% else %}blob{% endif %}/{{ file.rel_path | urlencode }}"
               class="action-{% if file.is_dir %}browse{% else %}blob{% endif %}" title="{{ file.name }}" {% if
               file.is_dir %}data-upload-target="{{ file.rel_path }}" {% endif %}>
               {{ macros::file_icon(file.is_dir, file.extension().unwrap_or_default().to_ascii_lowercase(), file.rel_path) }}
               {{ file.name }}</a>
-            {% endif %}
           </td>
           <td class="action-rename">
-            <button type="button" aria-label="Rename {{ file.name }}"
-              {% if denied_paths.contains(file.rel_path.as_str()) %}disabled{% endif %} on:load
+            {% if !read_only %}
+            <button type="button" aria-label="Rename {{ file.name }}" on:load
               on:mousedown="evt.preventDefault()" on:click="toggleBrowserRename(el.closest('tr'))"
               data-kbd="r:browserRename"><span class="icon" aria-hidden="true">&#xf044;</span></button>
+            {% endif %}
           </td>
           <td class="action-bookmark">
             <form action="/{{ username | urlencode }}/bookmarks/{{ file.rel_path | urlencode }}">
-              <button type="button" {% if denied_paths.contains(file.rel_path.as_str()) %}disabled{% endif %}
+              <button type="button"
                 aria-label="{% if bookmarked_paths.contains(&file.rel_path) %}Remove bookmark for{% else %}Add bookmark for{% endif %} {{ file.name }}"
                 on:load
                 on:click="evt.preventDefault(); ctx.fetch(el.form.action, {method: '{% if bookmarked_paths.contains(&file.rel_path) %}DELETE{% else %}POST{% endif %}'}).then(response => { if (response?.ok) ctx.dispatch(document.getElementById('file_browser_sidebar'), 'refresh-bookmarks') })"><span
@@ -119,15 +120,9 @@
           </td>
           <td class="size">{{ file.size_human() }}</td>
           <td class="action-download">
-            {% if denied_paths.contains(file.rel_path.as_str()) %}
-            <button type="button" disabled aria-label="Download unavailable for {{ file.name }}"
-              title="You do not have access to this {% if file.is_dir %}directory{% else %}file{% endif %}"><span class="icon"
-                aria-hidden="true">&#xf019;</span></button>
-            {% else %}
             <a href="/{{ username | urlencode }}/raw/{{ file.rel_path | urlencode }}?dl=true" download
               aria-label="Download {{ file.name }}{% if file.is_dir %} as ZIP{% endif %}"><span class="icon"
                 aria-hidden="true">&#xf019;</span></a>
-            {% endif %}
           </td>
           <td class="time">{{ file.mtime_human() }}</td>
         </tr>

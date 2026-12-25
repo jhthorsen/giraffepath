@@ -47,11 +47,11 @@ window.browserSelection = {
   },
   /** @returns {string[]} */
   options() {
-    return $('tbody input[type=checkbox][name="id[]"]:not(:disabled)', (i) => i.value)
+    return $('tbody input[type=checkbox][name="id[]"]', (i) => i.value)
   },
   /** @returns {string[]} */
   selected() {
-    return $('tbody input[type=checkbox][name="id[]"]:checked:not(:disabled)', (i) => i.value)
+    return $('tbody input[type=checkbox][name="id[]"]:checked', (i) => i.value)
   },
 }
 
@@ -98,8 +98,7 @@ function abortBrowserRename($tr) {
   const $input = $($form, 'input[type="text"]')
   $form.hidden = true
   $input.value = $input.defaultValue
-  const $link = $($tr, 'td.name a')
-  if ($link) $link.hidden = false
+  $($tr, 'td.name a').hidden = false
   $($tr, 'td.action-rename .icon').textContent = '\uf044'
 }
 
@@ -211,7 +210,7 @@ function browserRename(el, evt) {
  */
 function browserSelectAll(_el, evt) {
   evt.preventDefault()
-  $('tbody input[type="checkbox"][name="id[]"]:not(:disabled)', (i) => i.checked = true)
+  $('tbody input[type="checkbox"][name="id[]"]', (i) => i.checked = true)
   renderBrowserForms()
 }
 
@@ -237,7 +236,7 @@ function browserToggleSelection(_el, evt) {
   const row = /** @type {Element} */ (evt.target).closest('tr[data-rel-path]')
   /** @type {HTMLInputElement|null} */
   const checkbox = row && $(row, 'input[type="checkbox"][name="id[]"]')
-  if (!checkbox || checkbox.disabled) return
+  if (!checkbox) return
   evt.preventDefault()
   checkbox.checked = !checkbox.checked
   checkbox.dispatchEvent(new Event('change', {bubbles: true}))
@@ -263,6 +262,7 @@ function renderBrowserForms() {
   /** @type {HTMLInputElement} */
   const $mainToggle = $('thead input[type=checkbox]')
   const options = browserSelection.options().length
+  $mainToggle.hidden = options === 0
   $mainToggle.checked = selected > 0
   $mainToggle.indeterminate = selected > 0 && selected < options
 
@@ -292,7 +292,6 @@ function renderBrowserForms() {
 function toggleBrowserRename($tr, edit) {
   /** @type {HTMLFormElement} */
   const $form = $($tr, 'td.name form')
-  if (!$($tr, 'td.name a')) return
   if (edit == undefined) edit = $form.hidden
 
   /** @type {HTMLInputElement} */

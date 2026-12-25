@@ -282,21 +282,6 @@
         color: var(--pico-muted-color);
         font-size: 0.8em;
       }
-
-      .denied-entry {
-        display: block;
-        overflow: hidden;
-        max-width: max(12rem, calc(100vw - 38rem));
-        min-width: 12rem;
-        color: var(--pico-muted-color);
-        text-overflow: ellipsis;
-        white-space: nowrap;
-        cursor: not-allowed;
-      }
-
-      .access-denied {
-        font-size: 0.8em;
-      }
     }
 
     .size,
@@ -315,6 +300,11 @@
       text-align: center;
       padding-inline: 0.15rem;
       white-space: nowrap;
+    }
+
+    /* Pico underlines everything with a tooltip */
+    .action-select .read-only {
+      border-bottom: 0;
     }
   }
 

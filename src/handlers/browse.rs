@@ -1,5 +1,7 @@
 use crate::helpers::*;
-use std::{collections::HashSet, path::PathBuf};
+use crate::models::acl::Access;
+use std::collections::HashSet;
+use std::path::{Path as FsPath, PathBuf};
 
 #[derive(Template)]
 #[template(path = "browse/index.html")]
@@ -12,7 +14,8 @@ pub struct Page {
     rel_dir: String,
     bookmarked_paths: Vec<String>,
     upload_csrf: String,
-    denied_paths: HashSet<String>,
+    /// Listed entries that cannot be changed, shown with a padlock.
+    read_only_paths: HashSet<String>,
 }
 
 pub async fn browse(
@@ -43,9 +46,9 @@ pub async fn browse(
         .into_iter()
         .filter(|f| !f.name.starts_with('.'))
         .collect();
-    let denied_paths = files
+    let read_only_paths = files
         .iter()
-        .filter(|file| !home.can_open(file))
+        .filter(|file| !home.can_access(FsPath::new(&file.rel_path), Access::Write))
         .map(|file| file.rel_path.clone())
         .collect();
     let summary = crate::models::file_entry::FileSummary::from_entries(files.iter());
@@ -57,7 +60,7 @@ pub async fn browse(
         rel_dir,
         bookmarked_paths,
         upload_csrf,
-        denied_paths,
+        read_only_paths,
         files,
         summary,
     };

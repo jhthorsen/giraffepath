@@ -164,16 +164,6 @@ impl UserHome {
             && !self.is_protected(rel_path, false)
     }
 
-    /// Whether the listed entry can be opened: directories need `ReadDir`, files `ReadFile`.
-    pub fn can_open(&self, file: &FileEntry) -> bool {
-        let level = if file.is_dir {
-            Access::ReadDir
-        } else {
-            Access::ReadFile
-        };
-        self.can_access(Path::new(&file.rel_path), level)
-    }
-
     pub async fn check_upload_conflict(&self, rel_path: &Path) -> Result<bool> {
         let rel_path = clean_path(rel_path);
         self.check_access(&rel_path, Access::WriteFile)?;
@@ -294,10 +284,16 @@ impl UserHome {
             .await
     }
 
+    /// Lists a directory, leaving out what the connection may not open.
     pub async fn read_dir(&self, rel_path: &Path) -> Result<Vec<FileEntry>> {
         let rel_path = clean_path(rel_path);
         self.check_access(&rel_path, Access::ReadDir)?;
-        self.run(move |home| ops::read_dir(home, &rel_path)).await
+        self.run_checked(move |user, home| {
+            let mut files = ops::read_dir(home, &rel_path)?;
+            files.retain(|file| user.can_open(file));
+            Ok(files)
+        })
+        .await
     }
 
     pub async fn read_file_stream(
@@ -472,6 +468,16 @@ impl UserHome {
             return Err(Error::Fs("Directory has no files to download".into()));
         }
         Ok(contents)
+    }
+
+    /// Whether the listed entry can be opened: directories need `ReadDir`, files `ReadFile`.
+    fn can_open(&self, file: &FileEntry) -> bool {
+        let level = if file.is_dir {
+            Access::ReadDir
+        } else {
+            Access::ReadFile
+        };
+        self.can_access(Path::new(&file.rel_path), level)
     }
 
     fn check_access(&self, rel_path: &Path, level: Access) -> Result<()> {

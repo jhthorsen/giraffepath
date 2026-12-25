@@ -146,33 +146,31 @@ impl Acl {
     }
 
     /// Returns `true` if both this ACL and its base ACL permit `required` for `rel_path`, and
-    /// it is not hidden in the home directory.
+    /// it is not hidden in the home directory. A directory that cannot be listed denies
+    /// everything below it, whatever more specific rules say.
     pub fn check(&self, rel_path: &Path, required: Access) -> bool {
         !self.denies_hidden(rel_path)
-            && find_access(&self.rules, rel_path).check(required)
-            && find_access(&self.base, rel_path).check(required)
+            && self.permits(rel_path, required)
+            && rel_path
+                .ancestors()
+                .skip(1)
+                .all(|dir| self.permits(dir, Access::ReadDir))
     }
 
     /// Whether the rules may ask for a file at or below `dir` to be indexed. Never misses
     /// one, but may be wrong about patterns with wildcards.
     pub fn may_contain_indexed(&self, dir: &Path) -> bool {
-        let rules = self.index_rules.iter();
-        may_contain(dir, rules.map(|rule| (rule.is_indexed, &*rule.pattern)))
-    }
-
-    /// Whether a file at or below `dir` may be readable. Never misses one, but may be wrong
-    /// about patterns with wildcards.
-    pub fn may_contain_readable(&self, dir: &Path) -> bool {
-        if self.denies_hidden(dir) {
-            return false;
+        let dir = normalize(dir);
+        for rule in self.index_rules.iter().rev() {
+            if pattern_covers(&rule.pattern, &dir) {
+                // Also covers everything below, so earlier rules do not matter.
+                return rule.is_indexed;
+            }
+            if rule.is_indexed && may_match_below(&rule.pattern, Path::new(&dir)) {
+                return true;
+            }
         }
-        [&self.base, &self.rules].into_iter().all(|rules| {
-            let rules = rules.iter();
-            may_contain(
-                dir,
-                rules.map(|rule| (rule.access != Access::Deny, &*rule.pattern)),
-            )
-        })
+        false
     }
 
     pub fn parse_rules(content: &[u8]) -> Self {
@@ -308,6 +306,13 @@ impl Acl {
         find_access(&self.rules, rel_path)
     }
 
+    /// Whether the rules of both this ACL and its base ACL permit `required` for `rel_path`,
+    /// not considering the directories it is in.
+    fn permits(&self, rel_path: &Path, required: Access) -> bool {
+        find_access(&self.rules, rel_path).check(required)
+            && find_access(&self.base, rel_path).check(required)
+    }
+
     /// Reads ACL rules from `path`, falling back to the default rules if it does not exist.
     ///
     /// A missing file is created with the default rules. Other read errors are returned.
@@ -409,21 +414,6 @@ fn glob_match(pat: &[u8], path: &[u8]) -> bool {
         return false;
     }
     glob_match(&pat[1..], &path[1..])
-}
-
-/// Whether the last matching `(allows, pattern)` may allow something at or below `dir`.
-fn may_contain<'a>(dir: &Path, rules: impl DoubleEndedIterator<Item = (bool, &'a str)>) -> bool {
-    let dir = normalize(dir);
-    for (allows, pattern) in rules.rev() {
-        if pattern_covers(pattern, &dir) {
-            // Also covers everything below, so earlier rules do not matter.
-            return allows;
-        }
-        if allows && may_match_below(pattern, Path::new(&dir)) {
-            return true;
-        }
-    }
-    false
 }
 
 /// Whether `pattern` may match something below `dir`, judging by its part before any wildcard.
@@ -529,7 +519,7 @@ r /Videos
         let mut acl = Acl::parse_rules(b"rw /**\nrw /.bashrc\n- /.ssh\n");
         for path in [".bashrc", "/.bashrc", ".config/app/x", ".ssh/id"] {
             assert!(!acl.check(Path::new(path), Access::ReadFile), "{path}");
-            assert!(!acl.may_contain_readable(Path::new(path)), "{path}");
+            assert!(!acl.check(Path::new(path), Access::ReadDir), "{path}");
         }
         assert!(acl.check(Path::new(""), Access::ReadDir));
         assert!(acl.check(Path::new("Public/.bashrc"), Access::WriteFile));
@@ -575,21 +565,28 @@ r /Videos
     }
 
     #[test]
-    fn test_may_contain_readable() {
-        let acl =
-            Acl::parse_rules(b"- **\nr /Documents\n- /Documents/secret\nr /a/b/c\nr /x/*/y\n");
-        for (dir, expected) in [
-            ("", true),
-            ("Documents/work", true),
-            ("Documents/secret/deep", false),
-            ("a", true),
-            ("a/b/c/d", true),
-            ("a/other", false),
-            ("x/anything", true),
-            ("projects", false),
+    fn test_denied_directory_denies_everything_below() {
+        let rules = "- **\nrw /a/b\nr /Documents\n- /Documents/x\nrw /Documents/x/y\nr /p/**\n";
+        let acl = Acl::parse_rules(rules.as_bytes());
+        for path in [
+            "a",
+            "a/b",
+            "a/b/c",
+            "Documents/x/y",
+            "Documents/x/y/z",
+            "p/q",
         ] {
-            assert_eq!(acl.may_contain_readable(Path::new(dir)), expected, "{dir}");
+            assert!(!acl.check(Path::new(path), Access::ReadDir), "{path}");
+            assert!(!acl.check(Path::new(path), Access::ReadFile), "{path}");
+            assert!(!acl.check(Path::new(path), Access::WriteFile), "{path}");
         }
+        assert!(acl.check(Path::new("Documents/z/a"), Access::ReadFile));
+
+        // Also when only the base ACL denies the directory.
+        let mut app = Acl::parse_rules(b"rw /**\n");
+        app.base = acl.rules;
+        assert!(!app.check(Path::new("a/b"), Access::ReadDir));
+        assert!(app.check(Path::new("Documents/z"), Access::ReadDir));
     }
 
     #[test]

@@ -168,29 +168,6 @@ async fn archives_without_allowed_files_are_refused() {
     assert!(archive.is_err());
 }
 
-#[tokio::test]
-async fn can_open_checks_files_and_directories() {
-    let fixture = Fixture::new("r /Public\n- /Public/secret\n- /Public/secret.txt\n");
-    for dir in ["Public/open", "Public/secret"] {
-        fs::create_dir_all(fixture.path(dir)).unwrap();
-    }
-    for file in ["Public/open.txt", "Public/secret.txt"] {
-        fs::write(fixture.path(file), "x").unwrap();
-    }
-    let home = fixture.web();
-
-    let mut openable: Vec<_> = home
-        .read_dir(Path::new("Public"))
-        .await
-        .unwrap()
-        .into_iter()
-        .filter(|file| home.can_open(file))
-        .map(|file| file.name)
-        .collect();
-    openable.sort();
-    assert_eq!(openable, ["open", "open.txt"]);
-}
-
 async fn collect(mut chunks: ChunkReceiver) -> Vec<u8> {
     let mut content = Vec::new();
     while let Some(chunk) = chunks.recv().await {
@@ -394,6 +371,31 @@ async fn hidden_entries_in_home_are_unreachable() {
             .await
             .is_err()
     );
+}
+
+#[tokio::test]
+async fn listings_leave_out_denied_entries() {
+    let fixture = Fixture::new("r /**\n- /Public/secret\n- /Public/secret.txt\n");
+    for dir in ["Public/open", "Public/secret", ".ssh"] {
+        fs::create_dir_all(fixture.path(dir)).unwrap();
+    }
+    for file in ["Public/open.txt", "Public/secret.txt", ".bashrc"] {
+        fs::write(fixture.path(file), "x").unwrap();
+    }
+    for (target, link) in [("open", "open-link"), ("secret", "secret-link")] {
+        std::os::unix::fs::symlink(target, fixture.path("Public").join(link)).unwrap();
+    }
+    let home = fixture.web();
+
+    for (dir, expected) in [
+        ("", vec!["Public"]),
+        ("Public", vec!["open", "open-link", "open.txt"]),
+    ] {
+        let files = home.read_dir(Path::new(dir)).await.unwrap();
+        let mut names: Vec<_> = files.into_iter().map(|file| file.name).collect();
+        names.sort();
+        assert_eq!(names, expected, "{dir:?}");
+    }
 }
 
 #[tokio::test]

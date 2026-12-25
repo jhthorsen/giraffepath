@@ -318,11 +318,11 @@ async fn denied_files_are_neither_indexed_nor_found() {
     test.write("secret/open/walrus.txt", "walrus");
     test.scan().await;
     assert_eq!(
-        test.sql::<i64>("SELECT count(*) FROM files WHERE path = 'secret/walrus.txt'")
+        test.sql::<i64>("SELECT count(*) FROM files WHERE path LIKE 'secret/%'")
             .await,
         0
     );
-    assert_eq!(content_paths(&test.search("walrus").await).len(), 6);
+    assert_eq!(content_paths(&test.search("walrus").await).len(), 5);
 
     // Without a new scan, only the ACL check when searching can hide these.
     let acl = test.fixture.path(".config/giraffepath/acl/base.acl");

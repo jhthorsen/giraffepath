@@ -381,7 +381,7 @@ fn walk(home: &UserHome, scope: &str, by_rule: bool) -> Walk {
             };
             may_index
                 && (path.starts_with(&target) || target.starts_with(path))
-                && acl.may_contain_readable(rel_path)
+                && acl.check(rel_path, Access::ReadDir)
                 && !protected
                     .iter()
                     .any(|protected| path.starts_with(protected))

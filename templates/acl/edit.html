@@ -10,13 +10,13 @@
       A pattern also covers everything below a matching directory.
       The pattern must start with <code>/</code>, relative to your home directory, or with <code>**/</code> to match
       at any depth. Paths without a
-      matching rule are denied.
+      matching rule are denied, and a denied directory also denies everything in it.
     </p>
     <details>
       <summary role="button" class="secondary">Rules</summary>
       <dl>
         <dt><code>-</code></dt>
-        <dd>No access. Hides the path and blocks all reading and writing.</dd>
+        <dd>No access. Hides the path and everything below it, even if other rules allow something there.</dd>
         <dt><code>r</code></dt>
         <dd>Read only. List directories and download files, but not change anything.</dd>
         <dt><code>rw</code></dt>

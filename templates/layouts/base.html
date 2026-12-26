@@ -37,6 +37,7 @@
     </template>
     <p class="notification-overflow" hidden></p>
   </aside>
+  <div id="loading_bar" data-swap="keep" aria-hidden="true" on:load></div>
   <div id="tooltip" popover="manual" role="tooltip" data-swap="keep" on:load></div>
   <script type="text/plain" data-batsignal-plugin="notifications">
     {% include "layouts/batsignal-plugin-notifications.js" %}
@@ -46,6 +47,9 @@
   </script>
   <script type="text/plain" data-batsignal-plugin="enhanced-popover">
     {% include "layouts/batsignal-plugin-enhanced-popover.js" %}
+  </script>
+  <script type="text/plain" data-batsignal-plugin="loading-bar">
+    {% include "layouts/batsignal-plugin-loading-bar.js" %}
   </script>
   <script type="text/plain" data-batsignal-plugin="tooltip">
     {% include "layouts/batsignal-plugin-tooltip.js" %}

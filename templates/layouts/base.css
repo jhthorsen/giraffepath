@@ -232,6 +232,17 @@ ul[popover] {
   }
 }
 
+#loading_bar {
+  position: fixed;
+  inset: 0 0 auto;
+  z-index: 1001;
+  height: 3px;
+  background: var(--pico-primary);
+  opacity: 0;
+  transform-origin: left;
+  pointer-events: none;
+}
+
 #tooltip {
   inset: auto;
   width: max-content;

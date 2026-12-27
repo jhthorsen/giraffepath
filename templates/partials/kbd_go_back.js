@@ -12,7 +12,7 @@
     ctx.listen(window, 'keydown', (evt) => {
       const target = /** @type {Element} */ (evt.target)
       if (target.matches?.('input[type="checkbox"], input[type="radio"]')) return
-      if (target.matches?.('button, audio, video') && !target.closest('.media-wrapper label')) return
+      if (target.matches?.('button, audio, video, input, select, textarea') && !target.closest('.media-wrapper label')) return
       const key = evt.key.toLowerCase() === ' ' ? 'space' : evt.key.toLowerCase()
       if (!keys.has(key) || evt.repeat) return
 

@@ -224,6 +224,15 @@ pub async fn get_username_from_session(
     Ok(session_username)
 }
 
+/// Only allow redirecting to same-origin relative paths.
+pub fn is_safe_redirect(path: &str) -> bool {
+    path.starts_with('/')
+        && !path.starts_with("//")
+        && !path.starts_with("/\\")
+        && !path.contains('\n')
+        && !path.contains('\r')
+}
+
 /// Whether a username is safe to use as a URL segment and path component. Names starting
 /// with '.' are rejected, which also excludes "." and "..".
 pub fn is_valid_username(username: &str) -> bool {

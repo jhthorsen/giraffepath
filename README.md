@@ -71,13 +71,13 @@ GiraffePath reads its settings from the environment and from a `.env` file in th
 
 | Variable | Default | Description |
 | --- | --- | --- |
-| `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` | required | OAuth2 client credentials. |
+| `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` | required | OAuth2 client credentials. The `OIDC_*` settings are not used in [offline builds](#running-offline). |
 | `OIDC_DISCOVERY_URL` | required | The IdP's `/.well-known/openid-configuration` URL. |
 | `OIDC_REDIRECT_URL` | required | `https://<host>/auth/callback`, shared by all instances on that host. |
 | `GIRAFFEPATH_ROOT` | `/home` | Directory holding the home directories; set it to `/Users` on macOS. See [User mapping](#user-mapping). |
 | `GIRAFFEPATH_DATA_DIR` | `~/.local/share/giraffepath` | Session files. |
 | `HOST`, `PORT` | `127.0.0.1`, `3000` | Listen address. |
-| `SECURE_SESSION` | `true` | Send the session cookie only over HTTPS. |
+| `SECURE_SESSION` | `true` | Send the session cookie only over HTTPS. Defaults to `false` in [offline builds](#running-offline). |
 | `GIRAFFEPATH_ALLOW_HIDDEN` | `false` | Let ACLs give access to hidden files and directories directly in the home, such as `~/.bashrc`. See [WebDAV credentials](#webdav-credentials). |
 | `GIRAFFEPATH_INDEX_INTERVAL` | `900` | Seconds between scans for files changed by other programs; `0` disables indexing. See [Search](#search). |
 | `GIRAFFEPATH_MAX_UPLOAD_BYTES` | `1000000000` | Maximum size of browser and WebDAV uploads. |
@@ -85,6 +85,17 @@ GiraffePath reads its settings from the environment and from a `.env` file in th
 The served directory is `$GIRAFFEPATH_ROOT/<username>`, including symlinks out of it, so GiraffePath can reach anything the Unix user can. ACLs then limit what the browser and each WebDAV credential can do.
 
 When a symlink leads to another place in the same home directory, the ACL must allow both the link and its target. A link to something denied or read-only can therefore not be changed, moved or trashed either. For a symlink out of the home directory, only the path of the link counts.
+
+### Running offline
+
+To use GiraffePath on your own machine without an identity provider or a network, build it with the Cargo feature `offline`:
+
+```sh
+# On macOS. Leave out GIRAFFEPATH_ROOT on Linux.
+GIRAFFEPATH_ROOT=/Users cargo run --release --features offline
+```
+
+Then open <http://localhost:3000>. You are signed in as `$USER`, and `$GIRAFFEPATH_ROOT/$USER` must be a home directory you own. There is no password: every program and every user on the machine can connect and get the same access, so do not use it on a shared machine. An offline build only starts when `HOST` is a loopback address, and it refuses requests for other hostnames than `localhost`, `127.0.0.1` and `[::1]`, so it does not work in a container or behind a reverse proxy with its own hostname. WebDAV still needs [credentials](#webdav-credentials), and editing office files still needs a document server.
 
 ### User mapping
 

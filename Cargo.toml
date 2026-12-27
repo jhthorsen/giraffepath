@@ -12,6 +12,10 @@ authors = [
   "Jan Henning Thorsen <jan.henning@thorsenlabs.com>"
 ]
 
+[features]
+# Signs everyone in as $USER instead of using OIDC. Only for running it on your own machine.
+offline = []
+
 [dependencies]
 ammonia = "4"
 askama = "0.16.0"

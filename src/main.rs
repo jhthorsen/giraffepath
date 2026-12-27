@@ -2,6 +2,9 @@ mod app_state;
 mod handlers;
 mod helpers;
 mod models;
+#[cfg(feature = "offline")]
+mod offline;
+#[cfg(not(feature = "offline"))]
 mod oidc;
 mod request_context;
 
@@ -46,7 +49,13 @@ async fn listen(app: axum::Router) -> Result<(), std::io::Error> {
         .await
         .expect("To listen to port");
 
-    tracing::info!("Available at http://{}", listener.local_addr().unwrap());
+    let address = listener.local_addr().unwrap();
+    assert!(
+        !cfg!(feature = "offline") || address.ip().is_loopback(),
+        "HOST= must be a loopback address, such as 127.0.0.1, in offline builds"
+    );
+
+    tracing::info!("Available at http://{address}");
     axum::serve(listener, app).await
 }
 
@@ -112,13 +121,24 @@ async fn serve() {
     session_store.make_directory().await;
     session_store.continuously_cleanup(tokio::time::Duration::from_secs(60));
 
+    // Offline builds are used over plain HTTP, where Safari drops secure cookies.
+    let secure_session = env_or(
+        "SECURE_SESSION",
+        if cfg!(feature = "offline") {
+            "false"
+        } else {
+            "true"
+        },
+    );
+
     #[rustfmt::skip]
     let session_layer = tower_sessions::SessionManagerLayer::new(session_store)
         .with_name("giraffepath")
         .with_same_site(tower_sessions::cookie::SameSite::Lax)
-        .with_secure(matches!(env_or("SECURE_SESSION", "true").as_str(), "1" | "true"))
+        .with_secure(matches!(secure_session.as_str(), "1" | "true"))
         .with_expiry(tower_sessions::Expiry::OnInactivity(models::tower_sessions_file_store::SESSION_LIFETIME));
 
+    #[cfg(not(feature = "offline"))]
     let (oauth_client, userinfo_url) = oidc::build_client()
         .await
         .unwrap_or_else(|err| panic!("Failed to create OAuth client: {err}"));
@@ -128,16 +148,31 @@ async fn serve() {
         "1" | "true"
     );
     let mut homes = models::home::Homes::new(&root_dir, &data_dir, allow_hidden);
+    #[cfg(feature = "offline")]
+    let offline_username = offline::username(std::env::var("USER").ok(), &homes)
+        .unwrap_or_else(|err| panic!("Failed to start offline: {err}"));
+    #[cfg(feature = "offline")]
+    tracing::warn!(
+        username = offline_username,
+        "Offline build: anyone who can connect from this machine is signed in without a password"
+    );
     start_indexer(&mut homes);
     let state = AppState {
         credentials: models::credentials::CredentialStore::new(root_dir),
         homes,
+        #[cfg(not(feature = "offline"))]
         oauth_client,
         office: app_state::Office::from_env(),
+        #[cfg(feature = "offline")]
+        offline_username,
+        #[cfg(not(feature = "offline"))]
         userinfo_url,
     };
 
-    let routes = handlers::routes(state)
+    let routes = handlers::routes(state);
+    #[cfg(feature = "offline")]
+    let routes = routes.layer(axum::middleware::from_fn(offline::local_host_middleware));
+    let routes = routes
         .layer(session_layer)
         .layer(
             tower_http::trace::TraceLayer::new_for_http()

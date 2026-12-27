@@ -6,7 +6,10 @@ mod account;
 mod acl;
 mod action;
 mod app_credentials;
+#[cfg(not(feature = "offline"))]
 mod auth;
+#[cfg(feature = "offline")]
+mod auth_offline;
 mod blob;
 mod bookmarks;
 mod browse;
@@ -19,12 +22,20 @@ mod trash;
 mod upload;
 mod webdav;
 
+#[cfg(feature = "offline")]
+use auth_offline as auth;
+
 #[rustfmt::skip]
 pub fn routes(state: super::AppState) -> axum::Router {
-    axum::Router::new()
+    let router = axum::Router::new();
+    #[cfg(not(feature = "offline"))]
+    let router = router
+    .route("/auth/callback", get(auth::callback))
+    .route("/{username}/auth/callback", get(auth::callback_for_user));
+
+    router
     .route("/", get(auth::index))
     .route("/static/{file}", get(static_files::get))
-    .route("/auth/callback", get(auth::callback))
     .route("/office/callback", post(office::callback))
     .route("/{username}", get(browse::browse_from_root))
     .route("/{username}/", get(browse::browse_from_root))
@@ -37,7 +48,6 @@ pub fn routes(state: super::AppState) -> axum::Router {
     .route("/{username}/actions/{action}", post(action::action_from_root))
     .route("/{username}/actions/{action}/", post(action::action_from_root))
     .route("/{username}/actions/{action}/{*file}", post(action::action))
-    .route("/{username}/auth/callback", get(auth::callback_for_user))
     .route("/{username}/auth/login", get(auth::login))
     .route("/{username}/auth/logout", get(auth::logout))
     .route("/{username}/create", get(create::form_from_root).post(create::create_from_root))

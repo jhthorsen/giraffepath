@@ -7,8 +7,13 @@ pub struct AppState {
     pub credentials: CredentialStore,
     /// The home directories served by this instance.
     pub homes: Homes,
+    #[cfg(not(feature = "offline"))]
     pub oauth_client: crate::oidc::BasicClient,
     pub office: Office,
+    /// The user everyone is signed in as.
+    #[cfg(feature = "offline")]
+    pub offline_username: String,
+    #[cfg(not(feature = "offline"))]
     pub userinfo_url: String,
 }
 
@@ -21,6 +26,7 @@ impl AppState {
         Self {
             credentials: CredentialStore::new(root),
             homes,
+            #[cfg(not(feature = "offline"))]
             oauth_client: oauth2::basic::BasicClient::new(oauth2::ClientId::new("test".into()))
                 .set_auth_uri(
                     oauth2::AuthUrl::new("https://auth.example.com/authorize".into()).unwrap(),
@@ -34,6 +40,9 @@ impl AppState {
                 document_server_url: "https://office.example.com/".parse().unwrap(),
                 internal_url: "https://files.example.com/".parse().unwrap(),
             },
+            #[cfg(feature = "offline")]
+            offline_username: "alice".into(),
+            #[cfg(not(feature = "offline"))]
             userinfo_url: "https://auth.example.com/userinfo".into(),
         }
     }

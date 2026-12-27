@@ -13,6 +13,7 @@
 - Build with `cargo build --edition 2024` and run tests with `cargo test --edition 2024`.
 - After Rust changes, run `cargo fmt --edition 2024` and `cargo clippy --all-targets --edition 2024`.
 - Building needs `DATABASE_URL=sqlite:<path>` in `.env` or the environment, for the sqlx macros; create its tables with `contrib/sqlx-schema`.
+- The Cargo feature `offline` replaces OIDC (`oidc.rs`, `handlers/auth.rs`) with a sign-in as `$USER` (`offline.rs`, `handlers/auth_offline.rs`). Run the tests and clippy with `--features offline` too after changing authentication, sessions or startup.
 - The application loads `.env` files. Set `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, `OIDC_DISCOVERY_URL`, and `OIDC_REDIRECT_URL` to run it.
 - `HOST` defaults to `127.0.0.1`, `PORT` defaults to `3000`, `GIRAFFEPATH_DATA_DIR` (sessions) defaults to `~/.local/share/giraffepath`, and `GIRAFFEPATH_ROOT` defaults to `/home`. Each served user's credentials and ACLs live in `$GIRAFFEPATH_ROOT/<username>/.config/giraffepath`.
 

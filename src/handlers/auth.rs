@@ -170,15 +170,6 @@ fn destination(
         .unwrap_or_else(|| format!("/{username}/browse")))
 }
 
-/// Only allow redirecting to same-origin relative paths.
-fn is_safe_redirect(path: &str) -> bool {
-    path.starts_with('/')
-        && !path.starts_with("//")
-        && !path.starts_with("/\\")
-        && !path.contains('\n')
-        && !path.contains('\r')
-}
-
 /// Redirects to the identity provider. The OAuth state starts with `username`, if known, so
 /// `callback` can find the instance holding this session.
 async fn start_sign_in(

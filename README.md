@@ -169,9 +169,11 @@ To build the image yourself, run `podman build -t giraffepath .` and use `localh
 
 | Push | Image tags |
 | --- | --- |
-| Branch `latest` | `latest` |
-| Tag `v1.2.3` | `v1` and `v1.2.3` |
+| Branch `edge` | `edge` |
+| Tag `v1.2.3` | `latest`, `v1` and `v1.2.3` |
 | Tag `v1.2.3-rc1` | `v1.2.3-rc1` |
+
+The branch `edge` is for trying out changes before a release, and its history may be rewritten. Publish the current commit with `git push --force origin HEAD:edge`.
 
 A new package on ghcr.io is private. Make it public in the package settings on GitHub, or run `podman login ghcr.io` with a token that has the `read:packages` scope before pulling.
 

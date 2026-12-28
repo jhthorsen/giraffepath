@@ -45,6 +45,9 @@ pub(super) async fn create_directory_zip_stream(
     // -y, a file replaced by a symlink in the meantime is not followed.
     let mut child = Command::new("zip")
         .args(["-q", "-1", "-y", "-", "-@"])
+        // The environment holds secrets that zip has no use for.
+        .env_clear()
+        .envs(std::env::var_os("PATH").map(|path| ("PATH", path)))
         .current_dir(&path)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

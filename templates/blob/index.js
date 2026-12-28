@@ -1,4 +1,5 @@
 /**
+ * Keyboard plugin handler for Escape: closes the full size image, or else the page.
  * @param {Element} _el
  * @param {KeyboardEvent} evt
  * @returns {void}
@@ -8,7 +9,7 @@ function handleBlobPageEscape(_el, evt) {
   if (target.matches('button, audio, video') && !target.closest('.media-wrapper label')) return
   /** @type {HTMLInputElement|null} */
   const zoom = $('main.blob-page input[type="checkbox"]')
-  if (!zoom?.checked) return
+  if (!zoom?.checked) return onParentDirectoryKey(_el, evt)
   evt.preventDefault()
   zoom.checked = false
 }

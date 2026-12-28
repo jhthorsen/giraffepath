@@ -79,7 +79,7 @@
     data-upload-csrf="{{ upload_csrf }}" data-upload-target="{{ rel_dir }}" on:load="onBrowserUploadLoad(el, ctx)">
     <table class="browser-page-files" on:load="onBrowserLoad(ctx)"
       data-kbd="ArrowDown,j:browserFocusNext; ArrowUp,k:browserFocusPrevious; ArrowRight,l:browserOpen; x:browserToggleSelection; r:browserRename; b:browserToggleBookmark; a:browserSelectAll; shift+a:browserClearSelection"
-      data-kbd-go-back="ArrowLeft,h">
+      data-kbd-go-back="ArrowLeft,h,Escape">
       <caption class="offscreen">Files in {{ rel_dir }}</caption>
       <thead>
         <tr>

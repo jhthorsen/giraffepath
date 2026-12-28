@@ -9,8 +9,30 @@ function onBrowserMenuLoad(ctx) {
   ctx.listen(smallScreen, 'change', () => toggleBrowserMenu(false))
 }
 
-/** @returns {void} */
-function closeBrowserMenu() {
+/**
+ * Keyboard plugin handler for Escape: does the same as the "Go to parent directory" link, unless
+ * another handler used the key to close something.
+ * @param {Element} _el
+ * @param {KeyboardEvent} evt
+ * @returns {void}
+ */
+function onParentDirectoryKey(_el, evt) {
+  if (evt.defaultPrevented || evt.isComposing) return
+  /** @type {HTMLAnchorElement|null} */
+  const link = document.querySelector('a.browser-action-parent')
+  if (!link) return
+  evt.preventDefault()
+  link.click() // Asks before discarding unsaved changes, see navigation-guard.js
+}
+
+/**
+ * Keyboard plugin handler for Escape.
+ * @param {HTMLElement} el The menu.
+ * @param {KeyboardEvent} evt
+ * @returns {void}
+ */
+function closeBrowserMenu(el, evt) {
+  if (el.classList.contains('is-open')) evt.preventDefault() // Do not leave the page as well
   toggleBrowserMenu(false)
 }
 

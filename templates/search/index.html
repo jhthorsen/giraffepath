@@ -7,7 +7,7 @@
 {% block nav_items %}
 <li><a class="browser-search-link browser-action-parent"
     href="/{{ username | urlencode }}/browse/{{ directory | urlencode }}" aria-label="Browse directory"
-    title="Browse directory"><span class="icon" aria-hidden="true">&#xf00d;</span></a>
+    title="Browse directory (Esc)"><span class="icon" aria-hidden="true">&#xf00d;</span></a>
 </li>
 {% endblock %}
 
@@ -22,7 +22,7 @@
 {% endblock %}
 
 {% block browser_content %}
-<main aria-labelledby="search_title">
+<main aria-labelledby="search_title" on:load data-kbd="Escape:onParentDirectoryKey">
   <h1 id="search_title" class="offscreen">Search {{ username }}'s files</h1>
   <form class="browser-search" action="/{{ username | urlencode }}/search" method="get">
     <input type="hidden" name="limit" value="{{ limit }}">

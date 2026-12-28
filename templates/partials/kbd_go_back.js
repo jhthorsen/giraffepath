@@ -14,7 +14,9 @@
       if (target.matches?.('input[type="checkbox"], input[type="radio"]')) return
       if (target.matches?.('button, audio, video, input, select, textarea') && !target.closest('.media-wrapper label')) return
       const key = evt.key.toLowerCase() === ' ' ? 'space' : evt.key.toLowerCase()
-      if (!keys.has(key) || evt.repeat) return
+      if (!keys.has(key) || evt.repeat || evt.defaultPrevented || evt.isComposing) return
+      // The browser closes an open menu or dialog on Escape
+      if (key === 'escape' && document.querySelector('dialog[open], [popover]:popover-open:not([role="tooltip"])')) return
 
       /** @type {HTMLAnchorElement[]} */
       const crumbs = $('#breadcrumbs a', (i) => i)

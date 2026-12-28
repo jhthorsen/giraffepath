@@ -1,4 +1,18 @@
 /**
+ * Keyboard plugin handler for Escape: closes the editor options.
+ * @param {HTMLDetailsElement} el
+ * @param {KeyboardEvent} evt
+ * @returns {void}
+ */
+function onTextOptionsEscapeKey(el, evt) {
+  if (!el.open) return
+  evt.preventDefault() // Do not leave the page as well
+  const hadFocus = el.contains(document.activeElement)
+  el.open = false
+  if (hadFocus) el.querySelector('summary')?.focus()
+}
+
+/**
  * Keyboard plugin handler for Ctrl/Cmd+S: saves when there are changes, and never opens the
  * browser's "Save page" dialog.
  * @param {HTMLElement} el Code element carrying the binding.

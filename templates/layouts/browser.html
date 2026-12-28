@@ -3,7 +3,7 @@
 {% block content %}
 <div class="browser-shell">
   <nav class="container-fluid">
-    <button type="button" class="menu-logo link small-screen-only" aria-controls="file_browser_sidebar"
+    <button type="button" class="menu-logo link drawer-only" aria-controls="file_browser_sidebar"
       aria-expanded="false" aria-label="Menu" title="Menu" on:load on:click="toggleBrowserMenu()">{% include "partials/giraffe.html" %}</button>
     {% include "partials/breadcrumbs.html" %}
     <ul>
@@ -12,7 +12,7 @@
   </nav>
   <button type="button" class="menu-toggle small-screen-only" aria-controls="file_browser_sidebar"
     aria-expanded="false" on:load on:click="toggleBrowserMenu()">Menu</button>
-  <!-- A drawer on small screens and a grid column otherwise -->
+  <!-- A drawer on small screens and next to editors, and a grid column otherwise -->
   <aside id="file_browser_sidebar" aria-label="Menu" on:load="onBrowserMenuLoad(ctx)" data-kbd="Escape:closeBrowserMenu"
     on:click="if (evt.target.closest('a[href], label')) toggleBrowserMenu(false)">
     <div class="sidebar-header">
@@ -20,7 +20,7 @@
         {% include "partials/giraffe.html" %}
         <span>Giraffepath</span>
       </h2>
-      <button type="button" class="menu-close link small-screen-only" aria-label="Close menu" title="Close menu"
+      <button type="button" class="menu-close link drawer-only" aria-label="Close menu" title="Close menu"
         on:load on:click="toggleBrowserMenu(false)"></button>
     </div>
     <nav>
@@ -50,7 +50,7 @@
       <button type="button" class="secondary" on:load on:click="toggleBrowserMenu(false)">Close</button>
     </div>
   </aside>
-  <div class="menu-backdrop small-screen-only" on:load on:click="toggleBrowserMenu(false)"></div>
+  <div class="menu-backdrop drawer-only" on:load on:click="toggleBrowserMenu(false)"></div>
   {% block browser_content %}{% endblock %}
   {% block status_bar %}{% endblock %}
 </div>
@@ -64,6 +64,9 @@
 
 <style nonce="{{ ctx.nonce }}">
   .browser-shell {
+    --bar-height: 3.5rem;
+    /* Pico gives --pico-background-color another value inside buttons. */
+    --page-background: var(--pico-background-color);
     display: grid;
     grid-template-columns: 14rem minmax(0, 1fr);
     grid-template-rows: auto minmax(0, 1fr) auto;
@@ -93,16 +96,43 @@
     }
   }
 
+  .menu-logo {
+    display: inline-flex;
+    align-items: center;
+    margin: 0;
+  }
+
+  /* The same size on the page and in the menu. */
+  .menu-logo svg,
+  .sidebar-brand svg {
+    flex: none;
+    width: 1.4rem;
+    height: 1.75rem;
+    color: #d99a20;
+  }
+
+  .menu-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 99;
+    background: rgb(0 0 0 / 30%);
+    /* Safari before version 18 needs the prefix. */
+    -webkit-backdrop-filter: blur(0.75rem);
+    backdrop-filter: blur(0.75rem);
+  }
+
   #file_browser_sidebar {
-    grid-column: 1;
-    grid-row: 1 / -1;
+    position: fixed;
+    z-index: 100;
+    inset: 0 auto 0 0;
+    width: min(18rem, 85vw);
     display: flex;
     flex-direction: column;
     min-height: 0;
     overflow: auto;
     overscroll-behavior: contain;
-    padding: var(--pico-spacing);
-    padding-bottom: max(1rem, var(--pico-spacing));
+    padding: 0 var(--pico-spacing);
+    box-shadow: var(--pico-dropdown-box-shadow);
     background: color-mix(in srgb, var(--pico-primary) 8%, var(--pico-background-color));
 
     >* {
@@ -114,7 +144,8 @@
       display: flex;
       align-items: center;
       justify-content: space-between;
-      margin-bottom: 1.25rem;
+      width: fit-content;
+      height: var(--bar-height);
     }
 
     .sidebar-brand {
@@ -122,19 +153,19 @@
       align-items: center;
       gap: 0.6rem;
       margin: 0;
-      padding: 0.25rem 0.5rem;
+      /* Puts the giraffe on top of the one on the page. */
+      padding: 0;
       color: var(--pico-color);
-      font-size: 1.4rem;
+      font-size: 1rem;
       font-weight: 200;
-      letter-spacing: -0.02em;
       white-space: nowrap;
+    }
 
-      svg {
-        flex: none;
-        width: 2rem;
-        height: 2.5rem;
-        color: #d99a20;
-      }
+    /* Covers the giraffe and the name, so that they close the menu. */
+    .menu-close {
+      position: absolute;
+      inset: 0;
+      margin: 0;
     }
 
     nav,
@@ -244,6 +275,28 @@
     }
   }
 
+  /* Also invisible, so that the links cannot be reached with the keyboard. */
+  #file_browser_sidebar:not(.is-open),
+  #file_browser_sidebar:not(.is-open)+.menu-backdrop {
+    visibility: hidden;
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  #file_browser_sidebar:not(.is-open) {
+    transform: translateX(-2rem);
+  }
+
+  /* Only once the menu has been used. It would otherwise fade out when the page loads, since this comes after the menu. */
+  @media (prefers-reduced-motion: no-preference) {
+
+    #file_browser_sidebar.is-animated,
+    #file_browser_sidebar.is-animated+.menu-backdrop {
+      transition: 0.15s ease-out;
+      transition-property: opacity, transform, visibility;
+    }
+  }
+
   .browser-shell>main {
     grid-column: 2;
     grid-row: 2;
@@ -256,13 +309,47 @@
   }
 
   @media not all and (max-width: 48rem) {
+    /* The menu is always visible, except next to editors, which take up the whole screen. */
+    .browser-shell:not(:has(.office-preview, .text-page)) {
+      .drawer-only {
+        display: none !important;
+      }
+
+      >#file_browser_sidebar {
+        position: static;
+        grid-column: 1;
+        grid-row: 1 / -1;
+        width: auto;
+        padding: var(--pico-spacing);
+        padding-bottom: max(1rem, var(--pico-spacing));
+        box-shadow: none;
+        visibility: visible;
+        opacity: 1;
+        pointer-events: auto;
+        transform: none;
+
+        .sidebar-header {
+          width: auto;
+          height: auto;
+          margin-bottom: 1.25rem;
+        }
+
+        .sidebar-brand {
+          padding: 0.25rem 0.5rem;
+          font-size: 1.4rem;
+          letter-spacing: -0.02em;
+
+          svg {
+            width: 2rem;
+            height: 2.5rem;
+          }
+        }
+      }
+    }
+
     .browser-shell:has(.office-preview, .text-page) {
       grid-template-columns: minmax(0, 1fr);
       grid-template-rows: auto minmax(0, 1fr) auto;
-
-      >#file_browser_sidebar {
-        display: none;
-      }
 
       >nav,
       >main,
@@ -275,6 +362,15 @@
         position: relative;
         z-index: 5;
         overflow: visible;
+
+        .menu-logo {
+          flex: none;
+          padding: 0 0.5rem 0 0 !important;
+        }
+
+        #breadcrumbs {
+          flex: 1;
+        }
       }
 
       >main {
@@ -411,21 +507,10 @@
   @media (max-width: 48rem) {
     .browser-shell {
       --touch-target: 2.5rem;
-      /* Pico gives --pico-background-color another value inside buttons. */
-      --page-background: var(--pico-background-color);
-      --bar-height: 3.5rem;
       --bar-padding: 0.25rem 0.5rem max(0.25rem, env(safe-area-inset-bottom));
       grid-template-columns: auto minmax(0, 1fr) auto;
       grid-template-rows: var(--bar-height) minmax(0, 1fr) calc(var(--bar-height) + env(safe-area-inset-bottom, 0px));
       padding-inline: env(safe-area-inset-left) env(safe-area-inset-right);
-    }
-
-    /* The same size on the page and in the menu. */
-    .browser-shell :is(.menu-logo, #file_browser_sidebar .sidebar-brand) svg {
-      flex: none;
-      width: 1.4rem;
-      height: 1.75rem;
-      color: #d99a20;
     }
 
     /* The bar below the page, holding the menu button, the status bar and the actions. */
@@ -481,11 +566,8 @@
       .menu-logo {
         grid-column: 1;
         grid-row: 1;
-        display: inline-flex;
-        align-items: center;
         z-index: 1;
         justify-self: start;
-        margin: 0;
         padding: 0 0.5rem 0 var(--pico-spacing) !important;
         /* Long paths scroll underneath the giraffe, and fade out next to it. */
         background: linear-gradient(to left, transparent, var(--page-background) 0.5rem);
@@ -541,62 +623,13 @@
       }
     }
 
-    .menu-backdrop {
-      position: fixed;
-      inset: 0;
-      z-index: 99;
-      background: rgb(0 0 0 / 30%);
-      /* Safari before version 18 needs the prefix. */
-      -webkit-backdrop-filter: blur(0.75rem);
-      backdrop-filter: blur(0.75rem);
-    }
-
-    /* Also invisible, so that the links cannot be reached with the keyboard. */
-    #file_browser_sidebar:not(.is-open),
-    #file_browser_sidebar:not(.is-open)+.menu-backdrop {
-      visibility: hidden;
-      opacity: 0;
-      pointer-events: none;
-    }
-
-    #file_browser_sidebar:not(.is-open) {
-      transform: translateX(-2rem);
-    }
-
     #file_browser_sidebar {
-      position: fixed;
-      z-index: 100;
-      inset: 0 auto 0 0;
-      width: min(18rem, 85vw);
-      padding-block: 0;
-      box-shadow: var(--pico-dropdown-box-shadow);
-
-      .sidebar-header {
-        height: var(--bar-height);
-        width: fit-content;
-        margin: 0;
-      }
-
       .sidebar-footer {
         position: sticky;
         bottom: 0;
         height: calc(var(--bar-height) + env(safe-area-inset-bottom, 0px));
         margin-inline: calc(var(--pico-spacing) * -1);
         background: inherit;
-      }
-
-      /* Puts the giraffe on top of the one on the page. */
-      .sidebar-brand {
-        padding: 0;
-        font-size: 1rem;
-        letter-spacing: normal;
-      }
-
-      /* Covers the giraffe and the name, so that they close the menu. */
-      .menu-close {
-        position: absolute;
-        inset: 0;
-        margin: 0;
       }
 
       a,
@@ -625,16 +658,6 @@
 
       >nav>ul:last-child {
         grid-row: 1;
-      }
-    }
-
-    /* Only once the menu has been used. It would otherwise fade out when the page loads, since this comes after the menu. */
-    @media (prefers-reduced-motion: no-preference) {
-
-      #file_browser_sidebar.is-animated,
-      #file_browser_sidebar.is-animated+.menu-backdrop {
-        transition: 0.15s ease-out;
-        transition-property: opacity, transform, visibility;
       }
     }
 

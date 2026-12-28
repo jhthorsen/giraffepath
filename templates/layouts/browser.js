@@ -15,7 +15,7 @@ function closeBrowserMenu() {
 }
 
 /**
- * Opens or closes the menu on small screens. It is always visible on larger screens.
+ * Opens or closes the menu on small screens and next to editors. It is always visible otherwise.
  * @param {boolean} [open] Omit to toggle.
  * @returns {void}
  */

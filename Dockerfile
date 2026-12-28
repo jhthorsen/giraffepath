@@ -34,7 +34,8 @@ RUN apt-get update \
   && apt-get install -y --no-install-recommends ca-certificates libssl3t64 tini zip \
   && rm -rf /var/lib/apt/lists/*
 COPY --from=build /build/target/release/giraffepath /usr/local/bin/giraffepath
-ENV GIRAFFEPATH_ROOT=/data HOST=0.0.0.0 PORT=3000
+# HOME must be set to /home/<username> when the container is started.
+ENV GIRAFFEPATH_ROOT=/home HOST=0.0.0.0 PORT=3000
 EXPOSE 3000
 # Only so that it is never root by accident: run it with the UID that owns the files.
 USER 1000:1000

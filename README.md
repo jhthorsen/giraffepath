@@ -145,32 +145,53 @@ Directory downloads need Info-ZIP's `zip` command on the `PATH`. The archive onl
 
 ### Running in a container
 
-Outside a container, GiraffePath can reach everything its Unix user can, and only the ACLs hold it back. In a container it only sees the directories you mount. The image serves `/data/<username>`, where `<username>` is your username at the IdP (`preferred_username`).
+Outside a container, GiraffePath can reach everything its Unix user can, and only the ACLs hold it back. In a container it only sees the directories you mount. The image serves `/home/<username>`, where `<username>` is your username at the IdP (`preferred_username`).
 
 Put the `OIDC_*` settings in a file, here `giraffepath.env`, with one `NAME=value` per line and no quotes, and run `chmod 600` on it. Leave out `HOST`, `PORT` and `GIRAFFEPATH_ROOT`, which the image sets. For the user `alice`:
 
 ```sh
-mkdir -p ~/.local/share/giraffepath-container
+install -d -m 0700 ~/.cache/giraffepath ~/.config/{giraffepath,gtk-3.0} ~/.local/share/{giraffepath,Trash}
+touch ~/.config/gtk-3.0/settings.ini
 podman run -d --name giraffepath \
   --userns=keep-id --user "$(id -u):$(id -g)" \
-  --env-file giraffepath.env -e HOME=/data/alice \
+  --read-only --cap-drop=all --security-opt=no-new-privileges \
+  --env-file giraffepath.env -e HOME=/home/alice \
   -p 127.0.0.1:3000:3000 \
-  -v ~/.local/share/giraffepath-container:/data/alice \
-  -v ~/Documents:/data/alice/Documents \
-  -v ~/Downloads:/data/alice/Downloads \
-  -v ~/Pictures:/data/alice/Pictures:ro \
+  --mount type=tmpfs,destination=/home/alice,chown=true,tmpfs-mode=0700 \
+  -v ~/.cache/giraffepath:/home/alice/.cache/giraffepath \
+  -v ~/.config/giraffepath:/home/alice/.config/giraffepath \
+  -v ~/.config/gtk-3.0:/home/alice/.config/gtk-3.0 \
+  -v /dev/null:/home/alice/.config/gtk-3.0/settings.ini:ro \
+  -v ~/.local/share/giraffepath:/home/alice/.local/share/giraffepath \
+  -v ~/.local/share/Trash:/home/alice/.local/share/Trash \
+  -v ~/Documents:/home/alice/Documents \
+  -v ~/Downloads:/home/alice/Downloads \
+  -v ~/Pictures:/home/alice/Pictures:ro \
   ghcr.io/jhthorsen/giraffepath:latest
 ```
 
 - The process must have the same UID as the owner of the files; otherwise signing in is refused. `--user` sets it, and `--userns=keep-id` makes rootless Podman use the same UID outside the container. With Docker, leave out `--userns=keep-id`.
-- The first mount is the home directory as GiraffePath sees it. It keeps ACLs, credentials, bookmarks, sessions, the search index and the trash, separate from those of a GiraffePath running outside the container. Create it first, or Docker creates it owned by root.
-- Add one `-v` for each directory to serve, with `:ro` to make it read-only. The ACL applies as well, so a directory that is not in the [default rules](#webdav-credentials) also needs a rule in `~/.local/share/giraffepath-container/.config/giraffepath/acl/base.acl`.
-- Every mount is a filesystem of its own. Moving something to another mount or to the trash copies it and then deletes the original, which takes time for large files. The trash uses space in `~/.local/share/giraffepath-container` and is not the trash of your desktop.
+- The home directory itself is in memory, so anything written outside the mounts is lost when the container stops. `chown=true` gives it to the user in `--user`, and only works in Podman. With Docker, replace the whole `--mount` option with `--tmpfs /home/alice:uid=1000,gid=1000,mode=0700`, using your own UID and GID.
+- These are the directories GiraffePath keeps its own files in. Create them first, or they may be created with the wrong owner:
+
+  | Directory | Content |
+  | --- | --- |
+  | `~/.cache/giraffepath` | The [search](#search) index |
+  | `~/.config/giraffepath` | ACLs and [WebDAV credentials](#webdav-credentials) |
+  | `~/.config/gtk-3.0` | Bookmarks, shared with the desktop |
+  | `~/.local/share/giraffepath` | Sessions |
+  | `~/.local/share/Trash` | The [trash](#trash), shared with the desktop |
+
+  They are the same as outside a container, so do not run another GiraffePath for the same user at the same time.
+- Bookmarks and the trash hold absolute paths. They are only shared correctly with the desktop when the home directory has the same path inside and outside the container. Bookmarks to places outside the home directory are not shown, and items trashed from another path cannot be restored.
+- GTK programs also read `~/.config/gtk-3.0/settings.ini`, which can make them load a library. The `/dev/null` mount stops somebody who breaks into GiraffePath from using it to run code outside the container. Do not mount only the file `bookmarks`: saving replaces it, which fails for a mounted file.
+- Add one `-v` for each directory to serve, with `:ro` to make it read-only. The ACL applies as well, so a directory that is not in the [default rules](#webdav-credentials) also needs a rule in `~/.config/giraffepath/acl/base.acl`.
+- Every mount is a filesystem of its own. Moving something to another mount or to the trash copies it and then deletes the original, which takes time for large files.
 - Symlinks to places that are not mounted, and absolute symlinks into your home directory, do not work.
 - On systems with SELinux, such as Fedora, add `--security-opt label=disable`. Avoid the `:z` and `:Z` mount options, which relabel your files.
 - With the office integration, the document server must be able to reach the container at `GIRAFFEPATH_INTERNAL_URL`, which publishing the port on `127.0.0.1` may prevent.
 
-To keep a long list of directories in a file and start GiraffePath with systemd, use [`contrib/podman/home-giraffepath.service`](contrib/podman/home-giraffepath.service), which has instructions at the top. It is a system service, so Podman runs as root while GiraffePath runs with the UID given by `--user`, and it keeps its data in `/var/lib/giraffepath` instead of `~/.local/share/giraffepath-container`.
+To keep a long list of directories in a file and start GiraffePath with systemd, use [`contrib/podman/home-giraffepath.service`](contrib/podman/home-giraffepath.service), which has instructions at the top. It is a system service, so Podman runs as root while GiraffePath runs with the UID given by `--user`.
 
 To build the image yourself, run `podman build -t giraffepath .` and use `localhost/giraffepath` as the image, or `docker build -t giraffepath .` and `giraffepath`.
 

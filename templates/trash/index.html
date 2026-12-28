@@ -59,10 +59,10 @@
             <td class="name">
               <span class="file-name" title="{{ item.file.name }}">{{ item.file.name }}</span>
               <small class="directory" title="{{ item.original_path_display() }}">{{ item.original_path_display() }}</small>
-              <small class="file-meta small-screen-only">{% if !item.file.is_dir %}{{ item.file.size_human() }} · {% endif %}{{ item.deleted_at_human() }}</small>
+              <small class="file-meta small-screen-only">{% if !item.file.is_dir %}{{ item.file.size_human() }} · {% endif %}<time datetime="{{ item.deletion_date_iso() }}Z" on:load>{{ item.deleted_at_human() }}</time></small>
             </td>
             <td class="size">{{ item.file.size_human() }}</td>
-            <td class="time">{{ item.deleted_at_human() }}</td>
+            <td class="time"><time datetime="{{ item.deletion_date_iso() }}Z" on:load>{{ item.deleted_at_human() }}</time></td>
           </tr>
           {% endfor %}
           {% if items.is_empty() %}<tr>

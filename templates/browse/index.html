@@ -123,14 +123,14 @@
               file.is_dir %}data-upload-target="{{ file.rel_path }}" {% endif %}>
               {{ macros::file_icon(file.is_dir, file.extension().unwrap_or_default().to_ascii_lowercase(), file.rel_path) }}
               {{ file.name }}
-              <small class="file-meta small-screen-only">{% if !file.is_dir %}{{ file.size_human() }} · {% endif %}{{ file.mtime_human() }}{% if read_only %} · Read-only{% endif %}</small></a>
+              <small class="file-meta small-screen-only">{% if !file.is_dir %}{{ file.size_human() }} · {% endif %}<time datetime="{{ file.mtime_iso() }}" on:load>{{ file.mtime_human() }}</time>{% if read_only %} · Read-only{% endif %}</small></a>
           </td>
           <td class="action-menu">
             <button type="button" popovertarget="file_menu" aria-label="Actions for {{ file.name }}" title="Actions" on:load
               on:click="prepareFileMenu(el.closest('tr'))"><span class="icon" aria-hidden="true">&#xf142;</span></button>
           </td>
           <td class="size">{{ file.size_human() }}</td>
-          <td class="time">{{ file.mtime_human() }}</td>
+          <td class="time"><time datetime="{{ file.mtime_iso() }}" on:load>{{ file.mtime_human() }}</time></td>
         </tr>
         {% endfor %}
         {% if files.is_empty() %}

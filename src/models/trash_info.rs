@@ -16,10 +16,12 @@ pub struct TrashInfo {
 }
 
 impl TrashInfo {
+    /// Deletion time in UTC. The browser rewrites it to local time.
     pub fn deleted_at_human(&self) -> String {
         let format = time::format_description::parse("[year]-[month]-[day] [hour]:[minute]")
             .expect("static timestamp format is valid");
         self.deletion_date
+            .to_offset(time::UtcOffset::UTC)
             .format(&format)
             .unwrap_or_else(|_| "Unknown".to_string())
     }

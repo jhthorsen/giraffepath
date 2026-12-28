@@ -41,7 +41,7 @@
       </div>
       {% if file.mtime.is_some() %}<div>
         <dt>Modified</dt>
-        <dd>{{ file.mtime_human() }}</dd>
+        <dd><time datetime="{{ file.mtime_iso() }}" on:load>{{ file.mtime_human() }}</time></dd>
       </div>{% endif %}
     </dl>
     <a role="button" href="/{{ username | urlencode }}/raw/{{ file.rel_path | urlencode }}?dl=true" download>

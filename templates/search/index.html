@@ -68,7 +68,7 @@
           <td class="name">
             <a href="/{{ username | urlencode }}/{% if result.file.is_dir %}browse{% else %}blob{% endif %}/{{ result.file.rel_path | urlencode }}"
               title="{{ result.file.name }}">{% for part in result.name %}{% if part.is_match %}<mark>{{ part.text }}</mark>{% else %}{{ part.text }}{% endif %}{% endfor %}
-              <small class="file-meta small-screen-only">{% if !result.file.is_dir %}{{ result.file.size_human() }} · {% endif %}{{ result.file.mtime_human() }}</small></a>
+              <small class="file-meta small-screen-only">{% if !result.file.is_dir %}{{ result.file.size_human() }} · {% endif %}<time datetime="{{ result.file.mtime_iso() }}" on:load>{{ result.file.mtime_human() }}</time></small></a>
             {% if !result.parent.is_empty() %}
             <a href="/{{ username | urlencode }}/browse/{{ result.parent | urlencode }}" class="directory">{{
               result.parent }}</a>
@@ -97,7 +97,7 @@
                   %}&#xf097;{% endif %}</span></button>
             </form>
           </td>
-          <td class="time">{{ result.file.mtime_human() }}</td>
+          <td class="time"><time datetime="{{ result.file.mtime_iso() }}" on:load>{{ result.file.mtime_human() }}</time></td>
         </tr>
         {% endfor %}
       </tbody>

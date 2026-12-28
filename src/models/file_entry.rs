@@ -114,6 +114,7 @@ impl FileEntry {
         )
     }
 
+    /// Modification time in UTC. The browser rewrites it to local time.
     pub fn mtime_human(&self) -> String {
         match self.mtime {
             #[rustfmt::skip]
@@ -124,6 +125,17 @@ impl FileEntry {
             }
             None => String::new(),
         }
+    }
+
+    /// Modification time for the `datetime` attribute of `<time>`.
+    pub fn mtime_iso(&self) -> String {
+        self.mtime
+            .and_then(|ts| time::OffsetDateTime::from_unix_timestamp(ts).ok())
+            .and_then(|dt| {
+                dt.format(&time::format_description::well_known::Rfc3339)
+                    .ok()
+            })
+            .unwrap_or_default()
     }
 
     pub fn size_human(&self) -> String {
@@ -204,6 +216,17 @@ fn calculate_rel_path(home: &Path, path: &Path) -> Option<String> {
 mod tests {
     use super::*;
     use std::path::PathBuf;
+
+    #[test]
+    fn iso_modification_time_is_utc_and_empty_when_unknown() {
+        let mut file = FileEntry {
+            mtime: Some(1_709_634_030),
+            ..Default::default()
+        };
+        assert_eq!(file.mtime_iso(), "2024-03-05T10:20:30Z");
+        file.mtime = None;
+        assert_eq!(file.mtime_iso(), "");
+    }
 
     #[test]
     fn markdown_extensions_are_case_insensitive_and_exclude_directories() {

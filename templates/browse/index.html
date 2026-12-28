@@ -63,7 +63,8 @@
     <h1 id="browser_page_title">Browse {{ username }}'s files in {{ rel_dir }}</h1>
   </header>
 
-  <section class="browser-files" aria-label="Files" id="upload_area"
+  <section class="browser-files" aria-label="Files" id="upload_area" data-history="none"
+    data-browse-url="/{{ username | urlencode }}/browse/{{ rel_dir | urlencode }}"
     data-upload-url="/{{ username | urlencode }}/upload{% if !rel_dir.is_empty() %}/{{ rel_dir | urlencode }}{% endif %}"
     data-upload-csrf="{{ upload_csrf }}" data-upload-target="{{ rel_dir }}" on:load="onBrowserUploadLoad(el, ctx)">
     <table class="browser-page-files" on:load="onBrowserLoad(ctx)"

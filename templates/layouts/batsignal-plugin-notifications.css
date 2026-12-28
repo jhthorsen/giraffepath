@@ -33,6 +33,11 @@
     gap: 0.75rem;
   }
 
+  /* Leaves room for the dismiss button. */
+  .notification-header {
+    padding-inline-end: 1.25rem;
+  }
+
   .notification-text {
     font-size: 0.9rem;
     overflow-wrap: anywhere;
@@ -56,11 +61,21 @@
     flex-wrap: wrap;
     margin-top: 0.5rem;
 
+    &:empty {
+      display: none;
+    }
+
     a,
     button {
       width: auto;
       margin: 0;
       padding: 0.25rem 0.5rem;
+    }
+
+    label {
+      width: auto;
+      margin: 0;
+      font-size: 0.9rem;
     }
   }
 

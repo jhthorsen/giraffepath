@@ -1,8 +1,8 @@
 // @ts-check
-/** @typedef { {label: string, href?: string, id?: string, disabled?: boolean} } NotificationAction */
-/** @typedef { {id: string, action: string} } NotificationActionDetail */
+/** @typedef { {label: string, href?: string, id?: string, disabled?: boolean, checkbox?: boolean} } NotificationAction */
+/** @typedef { {id: string, action: string, checked?: string[]} } NotificationActionDetail Holds the ids of the checked checkboxes. */
 /** @typedef { {max?: number, value?: number | null, label?: string} } NotificationProgress */
-/** @typedef { {id: string, op?: string, text?: string, progress?: NotificationProgress | null, actions?: NotificationAction[], timeout?: number} } NotificationDetail */
+/** @typedef { {id: string, op?: string, text?: string, progress?: NotificationProgress | null, actions?: NotificationAction[], dismissLabel?: string, timeout?: number} } NotificationDetail */
 /** @typedef { {id: string, card: HTMLElement, text: HTMLElement, progress: HTMLProgressElement, actions: HTMLElement, timer: ReturnType<typeof setTimeout> | undefined, timeout: number, visible: boolean, dismissing?: boolean, resetTimer?: boolean} } NotificationItem */
 // Batsignal evaluates this as an expression, so it must not have a leading semicolon.
 ({
@@ -60,6 +60,7 @@
       if (action instanceof HTMLElement) ctx.dispatch(el, 'notification:action', {
         id: action.dataset.notificationId,
         action: action.dataset.notificationAction,
+        checked: Array.from(action.parentElement?.querySelectorAll('input:checked') ?? [], input => /** @type {HTMLInputElement} */ (input).value),
       }, {bubbles: true})
     })
     ctx.listen(el, 'animationend', evt => {
@@ -148,6 +149,7 @@
       const text = /** @type {HTMLElement} */ (card.querySelector('.notification-text'))
       const close = /** @type {HTMLButtonElement} */ (card.querySelector('.notification-dismiss'))
       close.dataset.notificationDismiss = detail.id
+      if (detail.dismissLabel) close.title = close.ariaLabel = detail.dismissLabel
       const progress = /** @type {HTMLProgressElement} */ (card.querySelector('progress'))
       const actions = /** @type {HTMLElement} */ (card.querySelector('.notification-actions'))
       item = {id: detail.id, card, text, progress, actions, timer: undefined, timeout: 0, visible: false}
@@ -181,6 +183,14 @@
         link.href = url.href
         link.textContent = action.label
         container.append(link)
+      } else if (action.checkbox && action.id) {
+        const input = document.createElement('input')
+        input.type = 'checkbox'
+        input.value = action.id
+        input.disabled = Boolean(action.disabled)
+        const label = document.createElement('label')
+        label.append(input, action.label)
+        container.append(label)
       } else if (typeof action.id === 'string' && action.id) {
         const button = document.createElement('button')
         button.type = 'button'

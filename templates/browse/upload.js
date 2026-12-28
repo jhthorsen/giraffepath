@@ -2,7 +2,7 @@
 /** @typedef {'replace'|'skip'|'cancel'} UploadConflictChoice */
 /** @typedef { {status: number, response: string} } UploadResponse */
 /** @typedef { {uploaded?: boolean, failed?: boolean, skipped?: boolean, cancelled?: boolean, error?: string} } UploadFileOutcome */
-/** @typedef { {uploaded: number, failed: number, skipped: number, cancelled: boolean, completedBytes: number, totalBytes: number, total: number, errors: string[]} } UploadResult */
+/** @typedef { {uploaded: number, failed: number, skipped: number, cancelled: boolean, completedBytes: number, totalBytes: number, total: number, errors: string[], conflictPolicy: UploadPolicy} } UploadResult */
 
 /**
  * @param {HTMLElement} el
@@ -12,8 +12,10 @@
 function onBrowserUploadLoad(el, ctx) {
   /** @type {string|null} */
   let dropTarget = null
+  el.dataset.pageUrl = location.href
+  ctx.listen(el, 'refresh-listing', () => refreshBrowserListing(el, ctx))
   ctx.listen(document, 'notification:action', (/** @type {CustomEvent<NotificationActionDetail>} */ evt) => {
-    if (evt.detail?.id === 'browser_upload' && evt.detail.action === 'refresh') location.reload()
+    if (evt.detail?.id === 'browser_upload' && evt.detail.action === 'refresh') refreshBrowserListing(el, ctx)
   })
   ctx.listen(window, 'dragover', evt => {
     if (!hasUploadFiles(evt)) return
@@ -73,7 +75,7 @@ function onUploadProgress(file, target, index, count, totalBytes, completedBytes
   const overall = totalBytes ? (completedBytes + loaded) / totalBytes * 100 : (index + 1) / count * 100
   notifyUpload({
     id: 'browser_upload',
-    text: `Uploading to /${target}: file ${index + 1} of ${count}, ${file.name} (${percent}%)`,
+    text: `Uploading to ${uploadTargetLabel(target)}: file ${index + 1} of ${count}, ${file.name} (${percent}%)`,
     progress: {max: 100, value: overall, label: `Overall upload progress, current file ${percent}%`},
     timeout: 0,
   })
@@ -105,9 +107,10 @@ function clearUploadDropTarget(el) {
 /**
  * @param {BrowserContext} ctx
  * @param {string} name
- * @returns {Promise<UploadConflictChoice>}
+ * @param {boolean} hasMore Whether to offer to use the choice for the remaining files as well.
+ * @returns {Promise<{choice: UploadConflictChoice, all: boolean}>}
  */
-function conflictChoice(ctx, name) {
+function conflictChoice(ctx, name, hasMore) {
   return new Promise(resolve => {
     const controller = new AbortController()
     const signal = ctx.signal
@@ -120,19 +123,19 @@ function conflictChoice(ctx, name) {
       document.dispatchEvent(new CustomEvent('notification:dismiss', {
         detail: {id: 'browser_upload_conflict'},
       }))
-      /** @type {Record<string, UploadConflictChoice>} */
-      const choices = {replace: 'replace', skip: 'skip', cancel: 'cancel', dismiss: 'cancel'}
-      resolve(choices[detail.action] ?? 'cancel')
+      const choice = detail.action === 'replace' || detail.action === 'skip' ? detail.action : 'cancel'
+      resolve({choice, all: detail.checked?.includes('all') ?? false})
     }, {signal})
     notifyUpload({
       id: 'browser_upload_conflict',
       text: `${name} already exists. Choose what to do.`,
       progress: null,
       timeout: 0,
+      dismissLabel: hasMore ? 'Cancel remaining uploads' : 'Cancel upload',
       actions: [
-        {id: 'replace', label: 'Replace'},
+        {id: 'replace', label: 'Overwrite'},
         {id: 'skip', label: 'Skip'},
-        {id: 'cancel', label: 'Cancel uploads'},
+        ...(hasMore ? [{id: 'all', label: 'Apply to all', checkbox: true}] : []),
       ],
     })
   })
@@ -144,7 +147,10 @@ function conflictChoice(ctx, name) {
  * @returns {void}
  */
 function finishUpload(el, result) {
-  el.classList.remove('is-uploading')
+  const active = Number(el.dataset.activeUploads) - 1
+  el.dataset.activeUploads = String(active)
+  el.classList.toggle('is-uploading', active > 0)
+  const needsRefresh = refreshAfterUpload(el, result.uploaded > 0)
   const summary = [`Uploaded ${result.uploaded} of ${result.total} files`]
   if (result.skipped) summary.push(`${result.skipped} skipped`)
   if (result.failed) summary.push(`${result.failed} failed`)
@@ -154,8 +160,8 @@ function finishUpload(el, result) {
     id: 'browser_upload',
     text: summary.join(' · '),
     progress: {max: 100, value: result.totalBytes ? result.completedBytes / result.totalBytes * 100 : 100, label: 'Upload complete'},
-    timeout: result.failed ? 0 : 8000,
-    actions: result.uploaded ? [{id: 'refresh', label: 'Refresh listing'}] : [],
+    timeout: result.failed || needsRefresh ? 0 : 8000,
+    actions: needsRefresh ? [{id: 'refresh', label: 'Refresh listing'}] : [],
   })
   if (result.errors.length > 1) {
     notifyUpload({
@@ -177,12 +183,63 @@ function notifyUpload(detail) {
 }
 
 /**
+ * Refreshes the listing of the directory that was open when the upload started, once it has no other active uploads.
+ * @param {HTMLElement} el The upload area the upload started from, which may have left the page.
+ * @param {boolean} changed Whether any files were uploaded.
+ * @returns {boolean} True if the user has to refresh, since a file is being named in the listing.
+ */
+function refreshAfterUpload(el, changed) {
+  /** @type {HTMLElement|null} */
+  const area = document.querySelector('#upload_area')
+  if (!area || area.dataset.browseUrl !== el.dataset.browseUrl) return false
+  if (changed) area.dataset.uploadChanged = 'true'
+  if (!area.dataset.uploadChanged || Number(area.dataset.activeUploads)) return false
+  if (area.dataset.pageUrl !== location.href) return false // Another page is loading
+  if (area.querySelector('tbody form:not([hidden]) input[type="text"]')) return true
+  area.dispatchEvent(new CustomEvent('refresh-listing'))
+  return false
+}
+
+/**
+ * Loads the listing again, keeping the checked files and the scroll position.
+ * @param {HTMLElement} el
+ * @param {BrowserContext} ctx
+ * @returns {Promise<void>}
+ */
+async function refreshBrowserListing(el, ctx) {
+  const url = el.dataset.browseUrl ?? ''
+  /** @type {string[]} */
+  let selected = []
+  let scrollTop = 0
+  // Runs before the event reaches the window, where batsignal replaces the page.
+  ctx.listen(el, 'sse-patch-elements', () => {
+    selected = browserSelection.selected()
+    scrollTop = el.scrollTop
+  })
+  // As a navigation, it is aborted when the user opens another page.
+  await ctx.fetch(url, {navigation: true})
+
+  /** @type {HTMLElement|null} */
+  const area = document.querySelector('#upload_area')
+  if (!area || area === el || area.dataset.browseUrl !== url) return
+  area.scrollTop = scrollTop
+  $('tbody input[type=checkbox][name="id[]"]', (i) => i.checked = selected.includes(i.value))
+  renderBrowserForms()
+}
+
+/**
+ * Asks what to do with an existing file, unless the user has chosen for all files.
  * @param {BrowserContext} ctx
  * @param {File} file
+ * @param {boolean} hasMore
+ * @param {UploadResult} result Remembers a choice for all files.
  * @returns {Promise<UploadConflictChoice>}
  */
-async function resolveUploadConflict(ctx, file) {
-  return conflictChoice(ctx, file.name)
+async function resolveUploadConflict(ctx, file, hasMore, result) {
+  if (result.conflictPolicy !== 'ask') return result.conflictPolicy
+  const {choice, all} = await conflictChoice(ctx, file.name, hasMore)
+  if (all && choice !== 'cancel') result.conflictPolicy = choice
+  return choice
 }
 
 /**
@@ -219,17 +276,18 @@ function sendUploadFile(el, file, target, policy, onProgress, name) {
 async function uploadFiles(el, files, target, ctx) {
   const totalBytes = files.reduce((sum, file) => sum + file.size, 0)
   /** @type {UploadResult} */
-  const result = {uploaded: 0, failed: 0, skipped: 0, cancelled: false, completedBytes: 0, totalBytes, total: files.length, errors: []}
+  const result = {uploaded: 0, failed: 0, skipped: 0, cancelled: false, completedBytes: 0, totalBytes, total: files.length, errors: [], conflictPolicy: 'ask'}
   notifyUpload({
     id: 'browser_upload',
-    text: `Uploading ${files.length} file${files.length === 1 ? '' : 's'} to /${target}`,
+    text: `Uploading ${files.length} file${files.length === 1 ? '' : 's'} to ${uploadTargetLabel(target)}`,
     progress: {max: 100, value: 0, label: 'Upload progress'},
     timeout: 0,
     actions: [],
   })
+  el.dataset.activeUploads = String(Number(el.dataset.activeUploads ?? 0) + 1)
   el.classList.add('is-uploading')
   for (let index = 0; index < files.length; index++) {
-    const outcome = await uploadOne(el, files[index], target, index, files.length, totalBytes, result.completedBytes, ctx)
+    const outcome = await uploadOne(el, files[index], target, index, result, ctx)
     if (outcome.cancelled) {
       result.cancelled = true
       break
@@ -248,18 +306,18 @@ async function uploadFiles(el, files, target, ctx) {
  * @param {File} file
  * @param {string} target
  * @param {number} index
- * @param {number} count
- * @param {number} totalBytes
- * @param {number} completedBytes
+ * @param {UploadResult} result Progress of all the files.
  * @param {BrowserContext} ctx
  * @returns {Promise<UploadFileOutcome>}
  */
-async function uploadOne(el, file, target, index, count, totalBytes, completedBytes, ctx) {
+async function uploadOne(el, file, target, index, result, ctx) {
+  const {completedBytes, total, totalBytes} = result
+  const hasMore = index + 1 < total
   /** @type {UploadPolicy} */
   let policy = 'ask'
   const check = await checkUploadFile(el, target, file.name)
   if (check === 409) {
-    const choice = await resolveUploadConflict(ctx, file)
+    const choice = await resolveUploadConflict(ctx, file, hasMore, result)
     if (choice === 'cancel') return {cancelled: true}
     if (choice === 'skip') return {skipped: true}
     policy = choice
@@ -269,20 +327,29 @@ async function uploadOne(el, file, target, index, count, totalBytes, completedBy
   }
 
   let response = await sendUploadFile(el, file, target, policy,
-    (loaded, size) => onUploadProgress(file, target, index, count, totalBytes, completedBytes, loaded, size), file.name)
-  if (response.status === 409) {
-    const choice = await resolveUploadConflict(ctx, file)
+    (loaded, size) => onUploadProgress(file, target, index, total, totalBytes, completedBytes, loaded, size), file.name)
+  if (response.status === 409 && policy === 'ask') { // Created after the check
+    const choice = await resolveUploadConflict(ctx, file, hasMore, result)
     if (choice === 'cancel') return {cancelled: true}
     if (choice === 'skip') return {skipped: true}
     policy = choice
     response = await sendUploadFile(el, file, target, policy,
-      (loaded, size) => onUploadProgress(file, target, index, count, totalBytes, completedBytes, loaded, size), file.name)
+      (loaded, size) => onUploadProgress(file, target, index, total, totalBytes, completedBytes, loaded, size), file.name)
   }
   if (response.status >= 200 && response.status < 300) return {uploaded: true}
   const reason = response.status === 413 ? 'File exceeds the configured upload limit'
     : response.status === 403 ? 'Upload permission denied or session expired'
-      : `Server returned HTTP ${response.status}`
+      : response.status === 409 ? 'Cannot be overwritten'
+        : `Server returned HTTP ${response.status}`
   return {failed: true, error: `${file.name}: ${reason}`}
+}
+
+/**
+ * @param {string} target
+ * @returns {string} The path, with a word joiner that prevents a line break after the first slash.
+ */
+function uploadTargetLabel(target) {
+  return `/\u2060${target}`
 }
 
 /**

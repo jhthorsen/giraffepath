@@ -1,0 +1,24 @@
+# Checks Cargo.lock for dependencies with known vulnerabilities. The weekly run finds those
+# that are published after the last change.
+name: Audit
+
+on:
+  push:
+    branches: [main, edge]
+    paths: [Cargo.lock, .github/workflows/audit.yml]
+  pull_request:
+    paths: [Cargo.lock, .github/workflows/audit.yml]
+  schedule:
+    - cron: "23 4 * * 1"
+  workflow_dispatch:
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - run: cargo install cargo-audit --locked
+      - run: cargo audit

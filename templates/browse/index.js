@@ -247,6 +247,15 @@ function browserToggleSelection(_el, evt) {
 }
 
 /**
+ * Forgets the files marked to be copied or moved.
+ * @returns {void}
+ */
+function cancelBrowserPaste() {
+  browserSelection.clear()
+  renderBrowserForms()
+}
+
+/**
  * Closes the file menu. This moves focus back, so call it before focusing something else.
  * @returns {HTMLTableRowElement|undefined} The row the menu was opened for.
  */
@@ -304,12 +313,6 @@ function renderBrowserForms() {
     i.title = i.ariaLabel = i.ariaLabel.replace(/\d+/, selected)
   })
 
-  const marked = browserSelection.marked
-  $('.browser-action-paste', (i) => {
-    i.disabled = selected > 0 || marked.length === 0
-    i.title = i.ariaLabel = i.ariaLabel.replace(/\d+/, marked.length)
-  })
-
   const $count = $('#browser_files_action .count')
   $count.textContent = $count.textContent.replace(/\d+/, selected)
 
@@ -320,20 +323,38 @@ function renderBrowserForms() {
   $mainToggle.checked = selected > 0
   $mainToggle.indeterminate = selected > 0 && selected < options
 
-  /** @type {HTMLFormElement} */
-  const $pasteForm = $('#browser_paste_form')
-  $pasteForm.action = browserSelection.operation === 'move'
-    ? $pasteForm.dataset.moveAction
-    : $pasteForm.dataset.copyAction
-  $($pasteForm, 'input[type=hidden]', (i) => i.remove())
+  renderBrowserPaste()
+}
 
+/**
+ * Shows the floating paste form while files are marked to be copied or moved.
+ * @returns {void}
+ */
+function renderBrowserPaste() {
+  const {marked, operation} = browserSelection
+  const isMove = operation === 'move'
+  /** @type {HTMLFormElement} */
+  const $form = $('#browser_paste_form')
+  const {canCreate, copyAction, moveAction, target} = $form.dataset
+  $form.hidden = marked.length === 0
+  $form.action = isMove ? moveAction : copyAction
+
+  const alreadyHere = marked.every((path) => path.split('/').slice(0, -1).join('/') === target)
+  /** @type {HTMLButtonElement} */
+  const $button = $($form, '.browser-action-paste')
+  $($button, '.icon').textContent = isMove ? '\uf0c4' : '\uf0c5'
+  $($button, '.label').textContent =
+    `${isMove ? 'Move' : 'Copy'} ${marked.length} ${marked.length === 1 ? 'file' : 'files'}`
+  $button.disabled = marked.length === 0 || canCreate !== 'true' || (isMove && alreadyHere)
+
+  $($form, 'input[type=hidden]', (i) => i.remove())
   for (const path of marked) {
     for (const name of ['id[]', 'name[]']) {
       const input = document.createElement('input')
       input.type = 'hidden'
       input.name = name
-      input.value = name === 'name[]' ? $pasteForm.dataset.target : path
-      $pasteForm.appendChild(input)
+      input.value = name === 'name[]' ? target : path
+      $form.appendChild(input)
     }
   }
 }

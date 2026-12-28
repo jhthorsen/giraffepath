@@ -2,7 +2,8 @@
 //!
 //! Plain text is decoded here. Other formats are parsed by omniparse in a child process
 //! with time and memory limits, because damaged or hostile files can make a parser crash,
-//! hang or use too much memory.
+//! hang or use too much memory. On Linux, that process is also in a sandbox without access
+//! to files, TCP or other processes, in case a hostile file can take it over.
 
 use crate::models::{FileEntry, text};
 use omniparse::{Content, ExtractionResult, MetadataValue};
@@ -151,18 +152,52 @@ impl Extractor {
 /// The extraction process: reads a file of type `mime` from stdin and prints the result.
 pub fn run_extract_command(mime: &str) -> std::io::Result<()> {
     limit_resources();
+    let extracted = match enter_sandbox() {
+        Ok(()) => extract_stdin(mime)?,
+        Err(error) => Extracted::Failed(format!("Unable to sandbox the extraction: {error}")),
+    };
+    let mut stdout = std::io::stdout().lock();
+    serde_json::to_writer(&mut stdout, &extracted)?;
+    stdout.flush()
+}
+
+/// Takes away access to files, TCP and other processes from this thread, and the threads it
+/// starts later. Files that are already open, such as stdin, keep working.
+#[cfg(target_os = "linux")]
+fn enter_sandbox() -> Result<(), landlock::RulesetError> {
+    use landlock::{
+        ABI, Access, AccessFs, AccessNet, CompatLevel, Compatible, Ruleset, RulesetAttr, Scope,
+    };
+    // No rules are added, so everything handled here is denied. File access must be denied,
+    // while older kernels cannot deny the rest: TCP needs Linux 6.7, and signals 6.12.
+    Ruleset::default()
+        .set_compatibility(CompatLevel::HardRequirement)
+        .handle_access(AccessFs::from_all(ABI::V1))?
+        .set_compatibility(CompatLevel::BestEffort)
+        .handle_access(AccessFs::from_all(ABI::V6))?
+        .handle_access(AccessNet::from_all(ABI::V6))?
+        .scope(Scope::from_all(ABI::V6))?
+        .create()?
+        .restrict_self()?;
+    Ok(())
+}
+
+/// Other systems have no Landlock.
+#[cfg(not(target_os = "linux"))]
+fn enter_sandbox() -> std::io::Result<()> {
+    Ok(())
+}
+
+fn extract_stdin(mime: &str) -> std::io::Result<Extracted> {
     let mut content = Vec::new();
     std::io::stdin()
         .lock()
         .take(MAX_INPUT_SIZE + 1)
         .read_to_end(&mut content)?;
-    let extracted = match content.len() as u64 > MAX_INPUT_SIZE {
+    Ok(match content.len() as u64 > MAX_INPUT_SIZE {
         true => Extracted::NameOnly,
         false => parse(&content, mime),
-    };
-    let mut stdout = std::io::stdout().lock();
-    serde_json::to_writer(&mut stdout, &extracted)?;
-    stdout.flush()
+    })
 }
 
 fn extract_text(file: File) -> Extracted {
@@ -194,7 +229,8 @@ fn first_text(result: &ExtractionResult, fields: &[&str]) -> String {
         .unwrap_or_default()
 }
 
-/// Lowers the priority and limits the memory and CPU time of this process.
+/// Lowers the priority and limits the memory and CPU time of this process, which may not
+/// write to files or leave a core dump, since that would hold the content of the file.
 fn limit_resources() {
     let limit = |max: u64| libc::rlimit {
         rlim_cur: max as libc::rlim_t,
@@ -206,6 +242,9 @@ fn limit_resources() {
         libc::setrlimit(libc::RLIMIT_AS, &limit(MAX_MEMORY));
         // Ends the process even if the server is no longer there to do it.
         libc::setrlimit(libc::RLIMIT_CPU, &limit(TIMEOUT.as_secs()));
+        // Pipes, such as stdout, are not limited by this.
+        libc::setrlimit(libc::RLIMIT_FSIZE, &limit(0));
+        libc::setrlimit(libc::RLIMIT_CORE, &limit(0));
         libc::nice(10);
     }
 }
@@ -270,5 +309,54 @@ fn value_json(value: &MetadataValue) -> serde_json::Value {
         MetadataValue::DateTime(time) => time.to_string().into(),
         MetadataValue::List(values) => values.iter().map(value_json).collect(),
         _ => serde_json::Value::Null,
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+    use std::io::ErrorKind::PermissionDenied;
+    use std::net::{TcpListener, TcpStream};
+
+    // Needs Linux 6.12 or newer. The sandbox only applies to the thread that enters it.
+    #[test]
+    fn sandbox_denies_files_tcp_and_signals() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let parent = std::os::unix::process::parent_id();
+        let environ = format!("/proc/{parent}/environ");
+        let new_file = std::env::temp_dir().join(format!("sandbox-{}", std::process::id()));
+        // SAFETY: signal 0 only checks if a signal could be sent.
+        let signal = move || unsafe { libc::kill(parent as libc::pid_t, 0) };
+
+        File::open(&environ).unwrap();
+        TcpStream::connect(address).unwrap();
+        assert_eq!(signal(), 0);
+        let mut open_file = File::open("Cargo.toml").unwrap();
+
+        std::thread::spawn(move || {
+            enter_sandbox().unwrap();
+            for path in ["Cargo.toml", "/etc/passwd", "/proc/self/environ", &environ] {
+                assert_eq!(File::open(path).unwrap_err().kind(), PermissionDenied);
+            }
+            assert_eq!(std::fs::read_dir("/").unwrap_err().kind(), PermissionDenied);
+            assert_eq!(
+                File::create(&new_file).unwrap_err().kind(),
+                PermissionDenied
+            );
+            let error = std::process::Command::new("/bin/true")
+                .status()
+                .unwrap_err();
+            assert_eq!(error.kind(), PermissionDenied);
+            let error = TcpStream::connect(address).unwrap_err();
+            assert_eq!(error.kind(), PermissionDenied);
+            assert_eq!(signal(), -1);
+
+            let mut content = String::new();
+            open_file.read_to_string(&mut content).unwrap();
+            assert!(content.contains("giraffepath"));
+        })
+        .join()
+        .unwrap();
     }
 }

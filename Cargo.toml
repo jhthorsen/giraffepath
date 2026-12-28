@@ -50,6 +50,9 @@ omniparse = "0.6.8"
 ignore = "0.4.35"
 sqlx = { version = "0.9.1", default-features = false, features = ["macros", "runtime-tokio", "sqlite"] }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+landlock = "0.4.8"
+
 [profile.release.build-override]
 # Stripping leaves sqlx's macro library unloadable on macOS ("mis-aligned LINKEDIT
 # string pool"). This only applies to build scripts and macros, not to the program.

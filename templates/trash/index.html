@@ -32,7 +32,7 @@
     <h1 id="trash_page_title">Trash</h1>
   </header>
   <section class="browser-files" aria-label="Deleted files">
-    <form id="trash_form" action="/{{ username | urlencode }}/trash" method="post" on:load
+    <form id="trash_form" action="/{{ username | urlencode }}/trash" method="post" data-history="none" on:load
       on:submit="onTrashSubmit(evt)">
       <table class="browser-page-files">
         <caption class="offscreen">Deleted files in Trash</caption>

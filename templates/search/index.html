@@ -80,7 +80,7 @@
           <td class="size">{{ result.file.size_human() }}</td>
           <td class="action-download">
             {% if !result.file.is_dir %}
-            <a href="/{{ username | urlencode }}/raw/{{ result.file.rel_path | urlencode }}?dl=true"
+            <a href="/{{ username | urlencode }}/raw/{{ result.file.rel_path | urlencode }}?dl=true" download
               aria-label="Download {{ result.file.name }}" title="Download"><span class="icon" aria-hidden="true">&#xf019;</span></a>
             {% endif %}
           </td>

@@ -15,7 +15,7 @@
 <li>{{ browser_action_button("move", "m") }}</li>
 <li>
   <form id="browser_trash_form" action="/{{ username | urlencode }}/actions/trash/{{ rel_dir | urlencode }}"
-    method="post" on:load data-confirm="Are you sure you want to move {count} files to the trash?"
+    method="post" data-history="none" on:load data-confirm="Are you sure you want to move {count} files to the trash?"
     data-confirm-count="tbody input[type=checkbox][name='id[]']:checked">
     <button form="browser_trash_form" type="submit" disabled class="browser-action-trash" on:load
       aria-label="Trash 0 files" data-kbd="meta+backspace,delete:browserActionTrash"><span
@@ -101,7 +101,7 @@
           <td class="name">
             {% if !read_only %}
             <form action="/{{ username | urlencode }}/actions/move_to/{{ rel_dir | urlencode }}" method="post"
-              data-rel-dir="{{ rel_dir }}" hidden>
+              data-history="none" data-rel-dir="{{ rel_dir }}" hidden on:load on:fetch="onBrowserRenameFetch(el, evt)">
               <input type="hidden" name="id[]" value="{{ file.rel_path }}">
               <input type="text" name="name[]" value="{{ file.name }}" aria-label="New name for {{ file.name }}"
                 autocomplete="off" required on:load on:blur="toggleBrowserRename(el.closest('tr'), false)"
@@ -133,10 +133,10 @@
   </section>
 
   <form id="browser_paste_form" action="/{{ username | urlencode }}/actions/copy/{{ rel_dir | urlencode }}"
-    method="post" hidden data-target="{{ rel_dir }}" data-can-create="{{ can_create }}"
+    method="post" data-history="none" hidden data-target="{{ rel_dir }}" data-can-create="{{ can_create }}"
     data-copy-action="/{{ username | urlencode }}/actions/copy/{{ rel_dir | urlencode }}"
     data-move-action="/{{ username | urlencode }}/actions/move_to/{{ rel_dir | urlencode }}" on:load
-    on:submit="browserSelection.clear()">
+    on:fetch="if (evt.detail.response?.ok) browserSelection.clear()">
     <fieldset role="group" aria-label="Marked files">
       <button type="submit" disabled class="browser-action-paste" on:load data-kbd="p:browserActionPaste"><span
           class="icon" aria-hidden="true">&#xf0c5;</span> <span class="label">Copy 0 files</span></button>
@@ -174,7 +174,7 @@
           class="icon" aria-hidden="true">&#xf014;</span> <span class="label">Delete</span></button></li>
   </ul>
   <form id="file_trash_form" action="/{{ username | urlencode }}/actions/trash/{{ rel_dir | urlencode }}" method="post"
-    hidden data-confirm="Are you sure you want to move this to the trash?" on:load>
+    data-history="none" hidden data-confirm="Are you sure you want to move this to the trash?" on:load>
     <input type="hidden" name="id[]">
   </form>
 </main>

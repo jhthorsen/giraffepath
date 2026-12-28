@@ -13,6 +13,7 @@ function onBrowserUploadLoad(el, ctx) {
   /** @type {string|null} */
   let dropTarget = null
   el.dataset.pageUrl = location.href
+  ctx.listen(window, 'fetch', evt => onListingFormFetch(el, evt))
   ctx.listen(el, 'refresh-listing', () => refreshBrowserListing(el, ctx))
   ctx.listen(document, 'notification:action', (/** @type {CustomEvent<NotificationActionDetail>} */ evt) => {
     if (evt.detail?.id === 'browser_upload' && evt.detail.action === 'refresh') refreshBrowserListing(el, ctx)
@@ -43,6 +44,24 @@ function onBrowserUploadLoad(el, ctx) {
     clearUploadDropTarget(el)
     if (files.length) uploadFiles(el, files, target, ctx)
   })
+}
+
+/**
+ * Marks forms while they are being submitted, since refreshing the listing would abort them.
+ * @param {HTMLElement} el
+ * @param {CustomEvent<import('../../static/batsignal.types.js').BatsignalFetchEventDetail>} evt
+ * @returns {void}
+ */
+function onListingFormFetch(el, evt) {
+  const form = evt.target
+  if (!(form instanceof HTMLFormElement) || form.method !== 'post') return
+  const {error, response} = evt.detail
+  if (!error && !response) {
+    form.dataset.submitting = 'true'
+    return
+  }
+  delete form.dataset.submitting
+  if (!response?.ok) refreshAfterUpload(el, false) // A successful response replaces the listing
 }
 
 /**
@@ -195,6 +214,7 @@ function refreshAfterUpload(el, changed) {
   if (changed) area.dataset.uploadChanged = 'true'
   if (!area.dataset.uploadChanged || Number(area.dataset.activeUploads)) return false
   if (area.dataset.pageUrl !== location.href) return false // Another page is loading
+  if (document.querySelector('form[data-submitting]')) return false
   if (area.querySelector('tbody form:not([hidden]) input[type="text"]')) return true
   area.dispatchEvent(new CustomEvent('refresh-listing'))
   return false

@@ -6,14 +6,14 @@ const {test} = require('node:test')
 const source = readFileSync(join(__dirname, '../templates/browse/upload.js'), 'utf8')
 
 /** Runs an upload of `names`, answering conflict prompts with `answers`. */
-async function upload({names, existing = [], undeletable = [], answers = [], naming = false, before = () => {}}) {
+async function upload({names, existing = [], undeletable = [], answers = [], naming = false, submitting = false, before = () => {}}) {
   const document = new EventTarget()
   const area = Object.assign(new EventTarget(), {
     dataset: {browseUrl: '/joe/browse/', pageUrl: 'http://localhost/joe', uploadUrl: '/joe/upload'},
     classList: {add() {}, toggle() {}},
     querySelector: () => naming ? {} : null,
   })
-  document.querySelector = () => area
+  document.querySelector = selector => selector === '#upload_area' ? area : submitting ? {} : null
   const seen = {prompts: [], refreshes: 0, sent: [], summary: null}
   area.addEventListener('refresh-listing', () => seen.refreshes++)
   document.addEventListener('notification:show', ({detail}) => {
@@ -82,10 +82,11 @@ test('the refresh waits for other uploads', async () => {
   assert.equal(area.dataset.uploadChanged, 'true')
 })
 
-test('the refresh does not interrupt naming a file or opening another page', async () => {
+test('the refresh does not interrupt naming a file, submitting a form or opening another page', async () => {
   const naming = await upload({names: ['a'], naming: true})
   assert.equal(naming.refreshes, 0)
   assert.deepEqual(naming.summary.actions.map(action => action.id), ['refresh'])
+  assert.equal((await upload({names: ['a'], submitting: true})).refreshes, 0)
   const leaving = await upload({names: ['a'], before: ({location}) => location.href = 'http://localhost/joe/trash'})
   assert.equal(leaving.refreshes, 0)
 })

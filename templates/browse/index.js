@@ -89,6 +89,19 @@ function onBrowserLoad({listen}) {
 }
 
 /**
+ * Shows the old name again when renaming fails, since the page stays open.
+ * @param {HTMLFormElement} el
+ * @param {CustomEvent<import('../../static/batsignal.types.js').BatsignalFetchEventDetail>} evt
+ * @returns {void}
+ */
+function onBrowserRenameFetch(el, evt) {
+  const {error, response} = evt.detail
+  if (!error && (!response || response.ok)) return
+  $(el, 'input[type="text"]').readOnly = false
+  abortBrowserRename(el.closest('tr'))
+}
+
+/**
  * @param {HTMLTableRowElement} $tr
  * @returns {void}
  */

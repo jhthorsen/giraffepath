@@ -13,6 +13,7 @@ mod auth_offline;
 mod blob;
 mod bookmarks;
 mod browse;
+mod conditional;
 mod create;
 mod office;
 mod raw;

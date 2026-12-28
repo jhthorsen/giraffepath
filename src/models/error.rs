@@ -3,6 +3,8 @@ pub enum Error {
     Acl((String, String)),
     Fs(String),
     NotFound(String),
+    /// The file is not in the state the client requires, such as another version of it.
+    Precondition(String),
 }
 
 impl std::fmt::Display for Error {
@@ -11,6 +13,7 @@ impl std::fmt::Display for Error {
             Error::Acl((file, err)) => write!(f, "{err} | {file}"),
             Error::Fs(err) => write!(f, "{err}"),
             Error::NotFound(err) => write!(f, "{err}"),
+            Error::Precondition(err) => write!(f, "{err}"),
         }
     }
 }

@@ -50,6 +50,58 @@ impl Fixture {
 }
 
 #[tokio::test]
+async fn conditional_writes_keep_changed_files() {
+    let fixture = Fixture::new("rw /**\n");
+    let home = fixture.web();
+    let path = Path::new("a.txt");
+    let first = home.write_file(path, b"one".to_vec()).await.unwrap();
+    // The returned ETag is the one later requests see.
+    assert_eq!(home.stat_file(path).await.unwrap().etag, first.etag);
+
+    fs::write(fixture.path("a.txt"), "changed on disk").unwrap();
+    let stale = Preconditions::new(first.etag.as_deref(), None);
+    let result = home.write_file_if(path, b"two".to_vec(), stale).await;
+    assert!(matches!(result, Err(Error::Precondition(_))));
+    let content = fs::read_to_string(fixture.path("a.txt")).unwrap();
+    assert_eq!(content, "changed on disk");
+    // Only a.txt and .config: no temporary file is left behind.
+    assert_eq!(fs::read_dir(fixture.path("")).unwrap().count(), 2);
+
+    let current = home.stat_file(path).await.unwrap();
+    let fresh = Preconditions::new(current.etag.as_deref(), None);
+    home.write_file_if(path, b"two".to_vec(), fresh)
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn preconditions_count_broken_symlinks_as_existing() {
+    let fixture = Fixture::new("rw /**\n");
+    std::os::unix::fs::symlink("missing", fixture.path("link")).unwrap();
+    let new = Preconditions::must_not_exist();
+    let result = fixture
+        .web()
+        .write_file_if(Path::new("link"), b"x".to_vec(), new)
+        .await;
+    assert!(matches!(result, Err(Error::Precondition(_))));
+}
+
+#[tokio::test]
+async fn preconditions_do_not_reveal_denied_files() {
+    let fixture = Fixture::new("rw /**\n- /secret.txt\n");
+    fs::write(fixture.path("secret.txt"), "x").unwrap();
+    let home = fixture.web();
+    let path = Path::new("secret.txt");
+    let new = Preconditions::must_not_exist();
+    for result in [
+        home.check_preconditions(path, &new).await,
+        home.write_file_if(path, vec![], new).await.map(drop),
+    ] {
+        assert!(matches!(result, Err(Error::Acl(_))));
+    }
+}
+
+#[tokio::test]
 async fn acl_limits_what_a_connection_can_do() {
     let fixture = Fixture::new("r /Public\n");
     fs::create_dir_all(fixture.path("Public")).unwrap();
@@ -627,8 +679,13 @@ async fn upload(
         sender.send(chunk).await.unwrap();
     }
     drop(sender);
-    home.write_file_stream(Path::new(rel_path), receiver, policy)
-        .await
+    home.write_file_stream(
+        Path::new(rel_path),
+        receiver,
+        policy,
+        Preconditions::default(),
+    )
+    .await
 }
 
 #[tokio::test]
@@ -651,12 +708,11 @@ async fn uploads_follow_the_conflict_policy_and_clean_up_on_abort() {
         UploadOutcome::Skipped
     );
     assert_eq!(fs::read_to_string(fixture.path("file.txt")).unwrap(), "old");
-    assert_eq!(
-        upload(&home, "new/dir/file.txt", data("new"), UploadPolicy::Ask)
-            .await
-            .unwrap(),
-        UploadOutcome::Uploaded(PathBuf::from("new/dir/file.txt"))
-    );
+    let outcome = upload(&home, "new/dir/file.txt", data("new"), UploadPolicy::Ask).await;
+    let Ok(UploadOutcome::Uploaded(file)) = outcome else {
+        panic!("{outcome:?}");
+    };
+    assert_eq!(file.rel_path, "new/dir/file.txt");
 
     let aborted = vec![UploadChunk::Data("partial".into()), UploadChunk::Abort];
     assert!(
@@ -716,4 +772,82 @@ async fn writes_replace_files_and_keep_their_permissions() {
         (file.name.as_str(), content.as_slice()),
         ("new.txt", b"ot".as_slice())
     );
+}
+
+#[tokio::test]
+async fn uploads_check_preconditions_again_before_replacing() {
+    let fixture = Fixture::new("rw /**\n");
+    let home = fixture.web();
+    let path = Path::new("a.txt");
+    let first = home.write_file(path, b"one".to_vec()).await.unwrap();
+    let current = Preconditions::new(first.etag.as_deref(), None);
+
+    let (sender, receiver) = mpsc::channel(1);
+    let upload = home.write_file_stream(path, receiver, UploadPolicy::Replace, current);
+    let change = async {
+        // The channel holds one chunk, so the upload has passed its first check and started
+        // to receive when the second is accepted.
+        for _ in 0..2 {
+            let chunk = UploadChunk::Data(b"two".to_vec());
+            sender.send(chunk).await.unwrap();
+        }
+        fs::write(fixture.path("a.txt"), "changed on disk").unwrap();
+        sender.send(UploadChunk::Complete).await.unwrap();
+    };
+    let (result, ()) = tokio::join!(upload, change);
+    assert!(matches!(result, Err(Error::Precondition(_))));
+    let content = fs::read_to_string(fixture.path("a.txt")).unwrap();
+    assert_eq!(content, "changed on disk");
+    assert_eq!(fs::read_dir(fixture.path("")).unwrap().count(), 2);
+}
+
+#[tokio::test]
+async fn uploads_keep_files_created_in_the_meantime() {
+    let fixture = Fixture::new("rw /**\n");
+    let home = fixture.web();
+    for (policy, expected) in [
+        (UploadPolicy::Ask, UploadOutcome::Conflict),
+        (UploadPolicy::Skip, UploadOutcome::Skipped),
+    ] {
+        let _ = fs::remove_file(fixture.path("a.txt"));
+        let (sender, receiver) = mpsc::channel(1);
+        let conditions = Preconditions::default();
+        let upload = home.write_file_stream(Path::new("a.txt"), receiver, policy, conditions);
+        let create = async {
+            for _ in 0..2 {
+                let chunk = UploadChunk::Data(b"uploaded".to_vec());
+                sender.send(chunk).await.unwrap();
+            }
+            fs::write(fixture.path("a.txt"), "created").unwrap();
+            sender.send(UploadChunk::Complete).await.unwrap();
+        };
+        let (outcome, ()) = tokio::join!(upload, create);
+        assert_eq!(outcome.unwrap(), expected);
+        let content = fs::read_to_string(fixture.path("a.txt")).unwrap();
+        assert_eq!(content, "created");
+    }
+}
+
+#[test]
+fn moves_and_new_files_never_replace_each_other() {
+    let fixture = Fixture::new("rw /**\n");
+    let home = fixture.path("");
+    let (from, tmp, to) = (home.join("from"), home.join("tmp"), home.join("to"));
+    let new = Preconditions::must_not_exist();
+    for _ in 0..2000 {
+        let _ = fs::remove_file(&to);
+        fs::write(&from, "moved").unwrap();
+        fs::write(&tmp, "written").unwrap();
+        let barrier = std::sync::Barrier::new(2);
+        let (moved, written) = std::thread::scope(|scope| {
+            let moved = scope.spawn(|| {
+                barrier.wait();
+                ops::move_to(&home, Path::new("from"), Path::new("to"), |_, _| Ok(()))
+            });
+            barrier.wait();
+            let written = ops::install_temp_file(&home, &tmp, &to, &new);
+            (moved.join().unwrap(), written)
+        });
+        assert!(moved.is_ok() != written.is_ok(), "one file was lost");
+    }
 }

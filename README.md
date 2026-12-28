@@ -36,6 +36,7 @@ A GiraffePath process runs as a Unix user and serves `/home/<username>` (see [`G
 - [x] MKCOL
 - [x] MOVE
 - [x] COPY
+- [x] ETag, If-Match and If-None-Match, so clients do not overwrite changed files
 - [x] Per-credential ACL rules (read/write/block per path)
 - [x] Account page with WebDAV credential management (create, regenerate and delete)
 
@@ -243,6 +244,8 @@ Configure your client with:
 - URL: `https://your-site/{username}/webdav/`
 - Basic Auth username: the connection ID, **not** the account username
 - Basic Auth password: the generated app password
+
+A client that sends `If-Match` with the ETag it last saw gets status 412 instead of overwriting, moving or deleting a file that has changed since. Clients that do not send it, and rely on locks instead, are not protected: locking is not supported yet.
 
 ACLs are stored in `~/.config/giraffepath/acl/` of the served home. Browser access uses `base.acl`, and each credential uses `app_{connection_id}.acl`, which can only narrow `base.acl`. App ACLs can be edited from the account page; `base.acl` is view-only there. A missing ACL is created on first use with the default rules: read and write for `/Desktop`, `/Downloads` and `/Public`, read-only for `/Documents`, `/Music`, `/Pictures` and `/Videos`, and no access to anything else. Hidden files and directories directly in the home directory, such as `~/.bashrc`, `~/.ssh` and `~/.config`, are always denied, whatever the rules say: being able to change them often means being able to run commands as the user. Set `GIRAFFEPATH_ALLOW_HIDDEN=true` to let the rules decide about them as well. Hidden files in other directories follow the rules.
 

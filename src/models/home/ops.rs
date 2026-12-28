@@ -5,19 +5,39 @@
 
 use super::bookmarks::rewrite_bookmarks_for_move;
 use crate::ioerr;
-use crate::models::{Error, FileEntry, TrashInfo};
+use crate::models::{Error, FileEntry, Preconditions, TrashInfo};
 use askama::Template;
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, DirBuilder, File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Component, Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 
 type Result<T> = std::result::Result<T, Error>;
 
 const TRASH_FILES_DIR: &str = ".local/share/Trash/files";
 const TRASH_INFO_DIR: &str = ".local/share/Trash/info";
 const TRASH_INFO_SUFFIX: &str = ".trashinfo";
+
+/// Held from checking a path until something is renamed to it, so that nothing else can be put
+/// there in between.
+static INSTALL_LOCK: Mutex<()> = Mutex::new(());
+
+/// Checks the file at `path`, which is below `home`, as it is now.
+pub(super) fn check_preconditions(
+    home: &Path,
+    path: &Path,
+    preconditions: &Preconditions,
+) -> Result<()> {
+    let current = match stat_path(home, path) {
+        Ok(file) => Some(file),
+        // Something without an ETag, such as a broken symlink.
+        Err(_) if exists(path) => Some(FileEntry::default()),
+        Err(_) => None,
+    };
+    preconditions.check(current.as_ref())
+}
 
 pub(super) fn check_upload_conflict(home: &Path, rel_path: &Path) -> Result<bool> {
     let path = home.join(rel_path);
@@ -74,14 +94,27 @@ pub(super) fn delete_from_trash(home: &Path, id: &str) -> Result<()> {
 }
 
 /// Moves a finished temporary file over `path`, keeping the permissions of a replaced file.
-pub(super) fn install_temp_file(tmp: &Path, path: &Path) -> Result<()> {
+/// Removes the temporary file if `path` no longer meets the preconditions.
+pub(super) fn install_temp_file(
+    home: &Path,
+    tmp: &Path,
+    path: &Path,
+    preconditions: &Preconditions,
+) -> Result<FileEntry> {
+    let _lock = INSTALL_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Err(error) = check_preconditions(home, path, preconditions) {
+        let _ = fs::remove_file(tmp);
+        return Err(error);
+    }
     if let Ok(metadata) = fs::metadata(path) {
         let _ = fs::set_permissions(tmp, metadata.permissions());
     }
     fs::rename(tmp, path).map_err(|err| {
         let _ = fs::remove_file(tmp);
         ioerr!(path, err)
-    })
+    })?;
+    // Renaming changes the ETag, so it cannot be read any earlier.
+    stat_path(home, path)
 }
 
 pub(super) fn make_dir(home: &Path, rel_path: &Path, mode: u32) -> Result<()> {
@@ -126,7 +159,13 @@ pub(super) fn move_to(
 
 /// Opens a temporary file for an upload to `path`, or returns `None` when `path` exists
 /// and `replace` is false.
-pub(super) fn prepare_upload(path: &Path, replace: bool) -> Result<Option<(PathBuf, File)>> {
+pub(super) fn prepare_upload(
+    home: &Path,
+    path: &Path,
+    replace: bool,
+    preconditions: &Preconditions,
+) -> Result<Option<(PathBuf, File)>> {
+    check_preconditions(home, path, preconditions)?;
     create_parent_dirs(path)?;
     if !replace && exists(path) {
         return Ok(None);
@@ -332,7 +371,8 @@ pub(super) fn write_file(home: &Path, rel_path: &Path, content: &[u8]) -> Result
         return Err(ioerr!(path, err));
     }
     drop(file);
-    install_temp_file(&tmp, &path)
+    install_temp_file(home, &tmp, &path, &Preconditions::default())?;
+    Ok(())
 }
 
 fn copy_name(name: &OsStr, copy_number: usize) -> String {
@@ -409,18 +449,16 @@ fn is_dir(path: &Path) -> bool {
 
 /// Renames `from` to `to` without replacing an existing `to`, copying across filesystems.
 fn move_path(from: &Path, to: &Path) -> Result<()> {
-    if exists(to) {
-        return Err(ioerr!(to, "Destination already exists"));
-    }
-    match fs::rename(from, to) {
+    match rename_to_new(from, to) {
         Ok(()) => Ok(()),
+        Err(err) if err.kind() == io::ErrorKind::AlreadyExists => Err(ioerr!(to, err)),
         Err(err) if err.kind() == io::ErrorKind::CrossesDevices => {
             let tmp = temp_path(to);
             if let Err(error) = copy_tree(from, &tmp) {
                 let _ = remove_tree(&tmp);
                 return Err(error);
             }
-            if let Err(error) = fs::rename(&tmp, to) {
+            if let Err(error) = rename_to_new(&tmp, to) {
                 let _ = remove_tree(&tmp);
                 return Err(ioerr!(to, error));
             }
@@ -480,6 +518,15 @@ fn remove_tree(path: &Path) -> Result<()> {
         Err(err) => Err(err),
     };
     result.map_err(|err| ioerr!(path, err))
+}
+
+fn rename_to_new(from: &Path, to: &Path) -> io::Result<()> {
+    let _lock = INSTALL_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+    if exists(to) {
+        let message = "Destination already exists";
+        return Err(io::Error::new(io::ErrorKind::AlreadyExists, message));
+    }
+    fs::rename(from, to)
 }
 
 fn safe_relative_path(path: &Path) -> bool {

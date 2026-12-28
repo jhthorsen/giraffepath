@@ -1,4 +1,5 @@
 use crate::helpers::*;
+use crate::models::Preconditions;
 use crate::models::error::Error as ModelError;
 use crate::models::home::{UploadChunk, UploadOutcome, UploadPolicy, UserHome};
 use axum::body::Body;
@@ -85,9 +86,10 @@ pub(super) async fn stream_upload(
     target: &FsPath,
     body: Body,
     policy: UploadPolicy,
+    preconditions: Preconditions,
 ) -> Result<UploadOutcome, UploadError> {
     let (sender, receiver) = mpsc::channel(UPLOAD_CHANNEL_CAPACITY);
-    let mut upload = Box::pin(home.write_file_stream(target, receiver, policy));
+    let mut upload = Box::pin(home.write_file_stream(target, receiver, policy, preconditions));
     let mut body = body.into_data_stream();
     let mut total_bytes = 0u64;
 
@@ -219,17 +221,16 @@ async fn prepare_request(
 async fn upload_request(app: AppState, request: UploadRequest, body: Body) -> HttpResult {
     let policy = request.query.conflict;
     let (home, target) = prepare_request(app, request).await?;
-    let outcome =
-        stream_upload(&home, &target, body, policy)
-            .await
-            .map_err(|error| match error {
-                UploadError::TooLarge => err(
-                    StatusCode::PAYLOAD_TOO_LARGE,
-                    "Upload exceeds configured size limit",
-                ),
-                UploadError::Body => err(StatusCode::BAD_REQUEST, "Unable to read upload body"),
-                UploadError::Fs(error) => error.into(),
-            })?;
+    let outcome = stream_upload(&home, &target, body, policy, Preconditions::default())
+        .await
+        .map_err(|error| match error {
+            UploadError::TooLarge => err(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "Upload exceeds configured size limit",
+            ),
+            UploadError::Body => err(StatusCode::BAD_REQUEST, "Unable to read upload body"),
+            UploadError::Fs(error) => error.into(),
+        })?;
     upload_response(outcome)
 }
 

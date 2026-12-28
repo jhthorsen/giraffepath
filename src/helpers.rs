@@ -108,6 +108,7 @@ impl From<models::error::Error> for crate::helpers::ErrorTemplate {
             models::error::Error::Acl(_) => StatusCode::FORBIDDEN,
             models::error::Error::Fs(_) => StatusCode::INTERNAL_SERVER_ERROR,
             models::error::Error::NotFound(_) => StatusCode::NOT_FOUND,
+            models::error::Error::Precondition(_) => StatusCode::PRECONDITION_FAILED,
         };
 
         tracing::error!(friendly = err.to_string(), error = err.to_string());

@@ -6,7 +6,7 @@
 //! never reachable.
 
 use super::acl::{Access, Acl};
-use super::{Error, FileEntry, TrashInfo};
+use super::{Error, FileEntry, Preconditions, TrashInfo};
 use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
 use tokio::sync::{Semaphore, mpsc};
@@ -54,7 +54,8 @@ pub enum UploadPolicy {
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum UploadOutcome {
-    Uploaded(PathBuf),
+    /// The file as it was installed.
+    Uploaded(FileEntry),
     Conflict,
     Skipped,
 }
@@ -164,6 +165,21 @@ impl UserHome {
             && !self.is_protected(rel_path, false)
     }
 
+    /// Checks a file the connection may list or read against the conditions of a request.
+    pub async fn check_preconditions(
+        &self,
+        rel_path: &Path,
+        preconditions: &Preconditions,
+    ) -> Result<()> {
+        let rel_path = clean_path(rel_path);
+        if !self.can_access(&rel_path, Access::ReadDir) {
+            self.check_access(&rel_path, Access::ReadFile)?;
+        }
+        let preconditions = preconditions.clone();
+        self.run(move |home| ops::check_preconditions(home, &home.join(&rel_path), &preconditions))
+            .await
+    }
+
     pub async fn check_upload_conflict(&self, rel_path: &Path) -> Result<bool> {
         let rel_path = clean_path(rel_path);
         self.check_access(&rel_path, Access::WriteFile)?;
@@ -204,7 +220,12 @@ impl UserHome {
 
     pub async fn create_file(&self, rel_path: &Path, content: Vec<u8>) -> Result<()> {
         match self
-            .write_file_stream(rel_path, single_chunk(content).await?, UploadPolicy::Skip)
+            .write_file_stream(
+                rel_path,
+                single_chunk(content).await?,
+                UploadPolicy::Skip,
+                Preconditions::default(),
+            )
             .await?
         {
             UploadOutcome::Uploaded(_) | UploadOutcome::Skipped => Ok(()),
@@ -388,16 +409,28 @@ impl UserHome {
         self.run(move |home| ops::stat(home, &rel_path)).await
     }
 
-    pub async fn write_file(&self, rel_path: &Path, content: Vec<u8>) -> Result<()> {
+    pub async fn write_file(&self, rel_path: &Path, content: Vec<u8>) -> Result<FileEntry> {
+        self.write_file_if(rel_path, content, Preconditions::default())
+            .await
+    }
+
+    /// Replaces a file, unless it no longer meets the preconditions.
+    pub async fn write_file_if(
+        &self,
+        rel_path: &Path,
+        content: Vec<u8>,
+        preconditions: Preconditions,
+    ) -> Result<FileEntry> {
         match self
             .write_file_stream(
                 rel_path,
                 single_chunk(content).await?,
                 UploadPolicy::Replace,
+                preconditions,
             )
             .await?
         {
-            UploadOutcome::Uploaded(_) => Ok(()),
+            UploadOutcome::Uploaded(file) => Ok(file),
             UploadOutcome::Conflict | UploadOutcome::Skipped => {
                 unreachable!("Replace policy cannot conflict or skip")
             }
@@ -409,12 +442,15 @@ impl UserHome {
         rel_path: &Path,
         chunks: mpsc::Receiver<UploadChunk>,
         policy: UploadPolicy,
+        preconditions: Preconditions,
     ) -> Result<UploadOutcome> {
         let rel_path = clean_path(rel_path);
         self.check_access(&rel_path, Access::WriteFile)?;
-        let outcome = streams::write_file_stream(self.home(), &rel_path, chunks, policy).await?;
-        if let UploadOutcome::Uploaded(path) = &outcome {
-            self.notify(Change::Changed(path.clone()));
+        let outcome =
+            streams::write_file_stream(self.home(), &rel_path, chunks, policy, preconditions)
+                .await?;
+        if let UploadOutcome::Uploaded(_) = &outcome {
+            self.notify(Change::Changed(rel_path));
         }
         Ok(outcome)
     }

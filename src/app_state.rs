@@ -21,7 +21,11 @@ pub struct AppState {
 impl AppState {
     /// An instance for `alice` serving a directory that does not exist.
     pub fn for_tests() -> Self {
-        let root = std::path::PathBuf::from("unused-test-root");
+        Self::for_tests_in("unused-test-root".into())
+    }
+
+    /// An instance serving the home directories in `root`.
+    pub fn for_tests_in(root: std::path::PathBuf) -> Self {
         let homes = Homes::new(&root, std::path::Path::new("unused-test-data"), false);
         Self {
             credentials: CredentialStore::new(root),
@@ -83,5 +87,51 @@ impl Office {
                 .build()
                 .expect("A valid http client from defaults"),
         }
+    }
+}
+
+/// An instance with a temporary home directory for `alice`, where the browser and the
+/// WebDAV credential `finder` can read and write everything.
+#[cfg(test)]
+pub struct TestApp {
+    pub app: AppState,
+    root: std::path::PathBuf,
+}
+
+#[cfg(test)]
+impl Drop for TestApp {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.root);
+    }
+}
+
+#[cfg(test)]
+impl TestApp {
+    pub fn new() -> Self {
+        let name = format!("giraffepath-app-{:016x}", rand::random::<u64>());
+        let root = std::env::temp_dir().join(name);
+        let acl = root
+            .join("alice")
+            .join(crate::models::home::USER_DATA_DIR)
+            .join("acl");
+        std::fs::create_dir_all(&acl).unwrap();
+        for name in ["base.acl", "app_finder.acl"] {
+            std::fs::write(acl.join(name), "rw /**\n").unwrap();
+        }
+        let app = AppState::for_tests_in(root.clone());
+        Self { app, root }
+    }
+
+    /// The path of a file in the home directory of `alice`.
+    pub fn path(&self, rel_path: &str) -> std::path::PathBuf {
+        self.root.join("alice").join(rel_path)
+    }
+
+    /// A browser session where `alice` has signed in.
+    pub async fn session(&self) -> tower_sessions::Session {
+        let store = std::sync::Arc::new(tower_sessions::MemoryStore::default());
+        let session = tower_sessions::Session::new(None, store, None);
+        session.insert("username", "alice").await.unwrap();
+        session
     }
 }

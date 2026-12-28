@@ -1,3 +1,4 @@
+use super::conditional::{insert_etag, not_modified};
 use crate::AppState;
 use crate::helpers::*;
 use axum::body::Body;
@@ -50,32 +51,34 @@ pub async fn get(
         return Ok(response);
     }
 
-    let range = parse_range_header(&headers);
-    let (start, end) = match range {
+    if let Some(mut response) = not_modified(&headers, &target) {
+        set_cache_control(response.headers_mut());
+        return Ok(response);
+    }
+
+    let mut range = parse_range_header(&headers).filter(|_| range_applies(&headers, &target));
+    let (mut start, mut end) = match range {
         Some((start, end)) => (
             start,
-            end.unwrap_or_else(|| start.saturating_add(MAX_CHUNK_SIZE)),
+            Some(end.unwrap_or_else(|| start.saturating_add(MAX_CHUNK_SIZE))),
         ),
-        None => (0, target.size),
+        None => (0, None),
     };
-    if range.is_some() && (start >= target.size || end <= start) {
+    if range.is_some() && (start >= target.size || end <= Some(start)) {
         let mut response = StatusCode::RANGE_NOT_SATISFIABLE.into_response();
         if let Ok(value) = format!("bytes */{}", target.size).parse() {
             response.headers_mut().insert(header::CONTENT_RANGE, value);
         }
         return Ok(response);
     }
-    let (file, chunks) = home
-        .read_file_stream(&PathBuf::from(&rel_path), start, Some(end))
-        .await?;
-    if range.is_some() && start >= file.size {
-        let mut response = StatusCode::RANGE_NOT_SATISFIABLE.into_response();
-        if let Ok(value) = format!("bytes */{}", file.size).parse() {
-            response.headers_mut().insert(header::CONTENT_RANGE, value);
-        }
-        return Ok(response);
+    let path = PathBuf::from(&rel_path);
+    let (mut file, mut chunks) = home.read_file_stream(&path, start, end).await?;
+    if range.is_some() && file.etag != target.etag {
+        // The file changed just now, so the range may not be of this version. Send all of it.
+        (range, start, end) = (None, 0, None);
+        (file, chunks) = home.read_file_stream(&path, start, end).await?;
     }
-    let end = end.min(file.size);
+    let end = end.unwrap_or(file.size).min(file.size);
 
     let status = match range.is_some() {
         true => StatusCode::PARTIAL_CONTENT,
@@ -89,6 +92,8 @@ pub async fn get(
     let mut response = (status, body).into_response();
 
     set_content_headers(response.headers_mut(), &file.guess_mime());
+    set_cache_control(response.headers_mut());
+    insert_etag(response.headers_mut(), &file);
 
     if query.dl.unwrap_or(false) {
         let cd = format!("attachment; filename=\"{}\"", file.name);
@@ -123,6 +128,23 @@ fn map_chunk(
         tracing::error!(%error, "Download stream failed");
         io::Error::other(error.to_string())
     })
+}
+
+/// Whether a requested range is of this version of the file, going by `If-Range`.
+fn range_applies(headers: &HeaderMap, file: &crate::models::FileEntry) -> bool {
+    headers.get(header::IF_RANGE).is_none_or(|value| {
+        file.etag
+            .as_ref()
+            .is_some_and(|etag| value.as_bytes() == etag.as_bytes())
+    })
+}
+
+/// Lets the browser keep a file, but not use it without asking whether it has changed.
+fn set_cache_control(headers: &mut HeaderMap) {
+    headers.insert(
+        header::CACHE_CONTROL,
+        header::HeaderValue::from_static("private, no-cache"),
+    );
 }
 
 fn parse_range_header(headers: &HeaderMap) -> Option<(u64, Option<u64>)> {
@@ -167,6 +189,81 @@ fn set_content_headers(headers: &mut HeaderMap, mime: &mime_guess::Mime) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app_state::TestApp;
+
+    async fn download(server: &TestApp, headers: &[(&'static str, &str)]) -> Response {
+        let mut all = HeaderMap::new();
+        for (name, value) in headers {
+            all.insert(*name, value.parse().unwrap());
+        }
+        get(
+            State(server.app.clone()),
+            Path(("alice".into(), "a.txt".into())),
+            Query(QueryParams { dl: None }),
+            all,
+            server.session().await,
+            OriginalUri(axum::http::Uri::from_static("/alice/raw/a.txt")),
+        )
+        .await
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn downloads_are_revalidated() {
+        let server = TestApp::new();
+        std::fs::write(server.path("a.txt"), "content").unwrap();
+        let response = download(&server, &[]).await;
+        assert_eq!(response.status(), 200);
+        let cache = &response.headers()[header::CACHE_CONTROL];
+        assert_eq!(cache, "private, no-cache");
+        let etag = response.headers()[header::ETAG].to_str().unwrap();
+
+        let response = download(&server, &[("if-none-match", etag)]).await;
+        assert_eq!(response.status(), 304);
+        assert_eq!(response.headers()[header::ETAG], etag);
+
+        let range = ("range", "bytes=2-3");
+        let response = download(&server, &[range, ("if-range", etag)]).await;
+        assert_eq!(response.status(), 206);
+        // A resumed download of a changed file starts over.
+        let response = download(&server, &[range, ("if-range", "\"old\"")]).await;
+        assert_eq!(response.status(), 200);
+        let body = axum::body::to_bytes(response.into_body(), 100).await;
+        assert_eq!(body.unwrap(), "content");
+    }
+
+    /// Replaces the file constantly, so that it often changes while a download starts.
+    #[tokio::test]
+    async fn downloads_never_mix_versions() {
+        let server = TestApp::new();
+        let (path, next) = (server.path("a.txt"), server.path("next"));
+        let versions = ["a".repeat(10), "b".repeat(1000)];
+        std::fs::write(&path, &versions[0]).unwrap();
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let writer = std::thread::spawn({
+            let (stop, versions) = (stop.clone(), versions.clone());
+            move || {
+                for content in versions.iter().cycle() {
+                    if stop.load(std::sync::atomic::Ordering::Relaxed) {
+                        return;
+                    }
+                    std::fs::write(&next, content).unwrap();
+                    std::fs::rename(&next, &path).unwrap();
+                }
+            }
+        });
+        let mut mixed = 0;
+        for _ in 0..500 {
+            let response = download(&server, &[]).await;
+            let body = axum::body::to_bytes(response.into_body(), 10_000).await;
+            if !body.is_ok_and(|body| versions.iter().any(|version| body == version.as_bytes())) {
+                mixed += 1;
+            }
+        }
+        stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        writer.join().unwrap();
+        assert_eq!(mixed, 0);
+    }
 
     fn headers_for(name: &str) -> HeaderMap {
         let file = crate::models::FileEntry {
@@ -204,6 +301,22 @@ mod tests {
                 !headers.contains_key(header::CONTENT_SECURITY_POLICY),
                 "{name}"
             );
+        }
+    }
+
+    #[test]
+    fn ranges_only_apply_to_the_version_they_were_requested_for() {
+        let file = crate::models::FileEntry {
+            etag: Some("\"a\"".into()),
+            ..Default::default()
+        };
+        let mut headers = HeaderMap::new();
+        assert!(range_applies(&headers, &file));
+        headers.insert(header::IF_RANGE, "\"a\"".parse().unwrap());
+        assert!(range_applies(&headers, &file));
+        for value in ["\"b\"", "W/\"a\"", "Mon, 28 Dec 2026 00:00:00 GMT"] {
+            headers.insert(header::IF_RANGE, value.parse().unwrap());
+            assert!(!range_applies(&headers, &file), "{value}");
         }
     }
 

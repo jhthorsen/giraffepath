@@ -8,6 +8,9 @@
         <D:displayname>{{ file.name }}</D:displayname>
         <D:getcontentlength>{{ file.size }}</D:getcontentlength>
         <D:getcontenttype>{% if file.is_dir %}httpd/unix-directory{% else %}{{ file.guess_mime() }}{% endif %}</D:getcontenttype>
+        {% if let Some(etag) = file.etag %}
+        <D:getetag>{{ etag }}</D:getetag>
+        {% endif %}
         <D:getlastmodified>{{ file.mtime_http() }}</D:getlastmodified>
         <D:resourcetype>
           {% if file.is_dir %}

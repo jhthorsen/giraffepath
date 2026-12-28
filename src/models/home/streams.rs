@@ -2,7 +2,7 @@
 
 use super::{ChunkReceiver, UploadChunk, UploadOutcome, UploadPolicy, blocking, ops};
 use crate::ioerr;
-use crate::models::{Error, FileEntry};
+use crate::models::{Error, FileEntry, Preconditions};
 use std::io::SeekFrom;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -79,16 +79,15 @@ pub(super) async fn read_file_stream(
     end: Option<u64>,
 ) -> Result<(FileEntry, ChunkReceiver)> {
     let path = home.join(rel_path);
-    let metadata = tokio::fs::metadata(&path)
+    let mut file = tokio::fs::File::open(&path)
         .await
         .map_err(|err| ioerr!(path, err))?;
+    // Describes the open file, since the path may already hold another version.
+    let metadata = file.metadata().await.map_err(|err| ioerr!(path, err))?;
     if metadata.is_dir() {
         return Err(ioerr!(path, "Not a file"));
     }
     let entry = FileEntry::from_path_and_metadata(home, &path, &metadata)?;
-    let mut file = tokio::fs::File::open(&path)
-        .await
-        .map_err(|err| ioerr!(path, err))?;
     file.seek(SeekFrom::Start(start))
         .await
         .map_err(|err| ioerr!(path, err))?;
@@ -102,21 +101,28 @@ pub(super) async fn read_file_stream(
     Ok((entry, receiver))
 }
 
-/// Writes uploaded chunks to a temporary file and installs it once the upload completes.
+/// Writes uploaded chunks to a temporary file and installs it once the upload completes. The
+/// preconditions are checked before receiving anything, and again when installing the file.
 pub(super) async fn write_file_stream(
     home: &Path,
     rel_path: &Path,
     mut chunks: mpsc::Receiver<UploadChunk>,
     policy: UploadPolicy,
+    preconditions: Preconditions,
 ) -> Result<UploadOutcome> {
     let path = home.join(rel_path);
     let replace = matches!(policy, UploadPolicy::Replace);
-    let target = path.clone();
-    let Some((tmp, file)) = blocking(move || ops::prepare_upload(&target, replace)).await? else {
-        return Ok(match policy {
-            UploadPolicy::Skip => UploadOutcome::Skipped,
-            UploadPolicy::Ask | UploadPolicy::Replace => UploadOutcome::Conflict,
-        });
+    let (home, target, conditions) = (home.to_path_buf(), path.clone(), preconditions.clone());
+    let prepare = move || {
+        let upload = ops::prepare_upload(&home, &target, replace, &conditions)?;
+        Ok((home, upload))
+    };
+    let exists = match policy {
+        UploadPolicy::Skip => UploadOutcome::Skipped,
+        UploadPolicy::Ask | UploadPolicy::Replace => UploadOutcome::Conflict,
+    };
+    let (home, Some((tmp, file))) = blocking(prepare).await? else {
+        return Ok(exists);
     };
 
     let mut file = tokio::fs::File::from_std(file);
@@ -126,8 +132,17 @@ pub(super) async fn write_file_stream(
         let _ = tokio::fs::remove_file(&tmp).await;
         return Err(error);
     }
-    blocking(move || ops::install_temp_file(&tmp, &path)).await?;
-    Ok(UploadOutcome::Uploaded(rel_path.to_path_buf()))
+    let conditions = if replace {
+        preconditions
+    } else {
+        Preconditions::must_not_exist()
+    };
+    let install = move || ops::install_temp_file(&home, &tmp, &path, &conditions);
+    match blocking(install).await {
+        // Created by someone else during the upload.
+        Err(Error::Precondition(_)) if !replace => Ok(exists),
+        result => result.map(UploadOutcome::Uploaded),
+    }
 }
 
 /// Reads at most `limit` bytes for error details, then drains the rest so the writer never blocks.

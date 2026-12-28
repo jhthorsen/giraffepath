@@ -3,13 +3,15 @@ use std::path::Path;
 
 const MAX_PLAIN_TEXT_SIZE: u64 = 2 * 1024 * 1024;
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FileEntry {
     pub name: String,
     pub rel_path: String,
     pub is_dir: bool,
     pub mtime: Option<i64>,
     pub size: u64,
+    /// Strong ETag with quotes, which changes whenever the file does. Directories have none.
+    pub etag: Option<String>,
 }
 
 impl FileEntry {
@@ -157,6 +159,7 @@ impl FileEntry {
             is_dir: metadata.is_dir(),
             mtime: Some(std::os::unix::fs::MetadataExt::mtime(metadata)),
             size: metadata.len(),
+            etag: (!metadata.is_dir()).then(|| etag(metadata)),
         })
     }
 
@@ -212,10 +215,61 @@ fn calculate_rel_path(home: &Path, path: &Path) -> Option<String> {
         .map(|s| s.trim_start_matches('/').to_string())
 }
 
+/// Identifies this version of a file. The inode changes when a file is replaced by renaming
+/// another over it, and the change time when anything else about it does.
+fn etag(metadata: &std::fs::Metadata) -> String {
+    use std::os::unix::fs::MetadataExt;
+    format!(
+        "\"{:x}-{:x}-{:x}.{:x}-{:x}.{:x}\"",
+        metadata.ino(),
+        metadata.len(),
+        metadata.mtime(),
+        metadata.mtime_nsec(),
+        metadata.ctime(),
+        metadata.ctime_nsec()
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::path::PathBuf;
+
+    #[test]
+    fn etags_change_with_every_revision() {
+        let dir =
+            std::env::temp_dir().join(format!("giraffepath-etag-{:016x}", rand::random::<u64>()));
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.join("a.txt");
+        let entry = |path: &Path| {
+            let metadata = std::fs::metadata(path).unwrap();
+            FileEntry::from_path_and_metadata(dir.parent().unwrap(), path, &metadata).unwrap()
+        };
+
+        std::fs::write(&path, "one").unwrap();
+        let first = entry(&path);
+        assert_eq!(first, entry(&path));
+
+        // Another file with the same size and modification time.
+        let other = dir.join("b.txt");
+        std::fs::write(&other, "two").unwrap();
+        let modified = std::fs::metadata(&path).unwrap().modified().unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&other)
+            .and_then(|file| file.set_modified(modified))
+            .unwrap();
+        std::fs::rename(&other, &path).unwrap();
+        let second = entry(&path);
+        let directory = entry(&dir);
+        std::fs::remove_dir_all(&dir).unwrap();
+
+        assert_eq!((first.size, first.mtime), (second.size, second.mtime));
+        assert_ne!(first.etag, second.etag);
+        let etag = first.etag.unwrap();
+        assert!(etag.len() > 2 && etag.starts_with('"') && etag.ends_with('"'));
+        assert_eq!(directory.etag, None);
+    }
 
     #[test]
     fn iso_modification_time_is_utc_and_empty_when_unknown() {

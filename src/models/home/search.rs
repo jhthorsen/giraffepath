@@ -153,6 +153,7 @@ fn file_entry(rel_path: String, size: i64, mtime_ns: i64) -> FileEntry {
         is_dir: false,
         mtime: Some(mtime_ns.div_euclid(1_000_000_000)),
         size: size as u64,
+        etag: None,
     }
 }
 

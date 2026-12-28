@@ -63,6 +63,32 @@ async function startTextEditor(saveForm, ctx) {
 }
 
 /**
+ * Handles the choices in the notification about a file that changed since it was opened.
+ * @param {HTMLFormElement} saveForm Form holding the ETag of the edited version.
+ * @param {import('../../static/batsignal.types.js').BatsignalContext} ctx
+ * @param {() => boolean} hasConflict Whether the last save of this editor had a conflict. The
+ *   notification may still be from an editor that was left.
+ * @returns {void}
+ */
+function textHandleConflict(saveForm, ctx, hasConflict) {
+  const etag = /** @type {HTMLInputElement} */ (saveForm.elements.namedItem('etag'))
+  ctx.listen(document, 'notification:action', (/** @type {CustomEvent<{id: string, action: string}>} */ event) => {
+    const { id, action } = event.detail
+    if (id !== 'text_conflict' || !hasConflict()) return
+    if (action === 'reload') {
+      delete document.body.dataset.beforeunload
+      location.reload()
+    } else if (action === 'overwrite') {
+      // Batsignal reads the form while it is submitted, so this only applies to this save.
+      const edited = etag.value
+      etag.value = '*'
+      saveForm.requestSubmit()
+      etag.value = edited
+    }
+  })
+}
+
+/**
  * Loads Prism and the grammar for a file, then creates a highlighter for CodeJar or a static
  * code view. The highlighter also fills the line-number gutter that precedes the code element.
  * @param {string} filename Name of the file, used to pick the language from its extension.
@@ -146,6 +172,7 @@ async function textStartEditing(saveForm, editor, ctx, paint) {
   const jar = CodeJar(editor, paint, { tab: '  ', catchTab: false, addClosing: false })
   ctx.listen(saveForm, 'destroy', () => {
     jar.destroy()
+    ctx.dispatch(document, 'notification:dismiss', { id: 'text_conflict' })
     delete document.body.dataset.beforeunload
   })
 
@@ -156,10 +183,13 @@ async function textStartEditing(saveForm, editor, ctx, paint) {
   const saveBtn = /** @type {HTMLButtonElement} */ (document.getElementById('text_save'))
   let saved = source.value
   let pending = saved
+  let saving = false
+  let conflict = false
 
   const refresh = () => {
     const dirty = source.value !== saved
-    saveBtn.disabled = !dirty
+    // Another save would still have the old ETag, and conflict with the one in progress.
+    saveBtn.disabled = !dirty || saving
     // The confirm-form plugin reads the attribute on submit; an empty message does not ask.
     encodingForm.dataset.confirm = dirty ? 'Discard unsaved text changes to switch encoding?' : ''
     if (dirty) document.body.dataset.beforeunload = 'Discard unsaved text changes?'
@@ -183,14 +213,32 @@ async function textStartEditing(saveForm, editor, ctx, paint) {
   })
 
   jar.updateCode(source.value)
-  ctx.listen(saveForm, 'submit', () => (pending = source.value))
+  textHandleConflict(saveForm, ctx, () => conflict && !saving)
+  ctx.listen(saveForm, 'submit', () => {
+    pending = source.value
+    saving = true
+    refresh()
+  })
+  // Batsignal aborts the save, without an event, when something else navigates.
+  ctx.listen(window, 'fetch', (/** @type {CustomEvent<{options?: {navigation?: boolean}, headers?: Headers}>} */ event) => {
+    if (event.target === saveForm || !event.detail.headers || !event.detail.options?.navigation) return
+    saving = false
+    refresh()
+  })
 
   // Save results arrive as HTML that batsignal patches in: a notification and the line endings.
   ctx.listen(saveForm, 'fetch', (/** @type {CustomEvent<{response?: Response, error?: unknown}>} */ event) => {
-    if (event.detail.response?.ok) {
+    const { response, error } = event.detail
+    if (!response && !error) return // The request is about to start
+    saving = false
+    if (response) conflict = response.status === 412
+    if (response?.ok) {
+      const etag = /** @type {HTMLInputElement} */ (saveForm.elements.namedItem('etag'))
+      etag.value = response.headers.get('etag') ?? ''
       saved = pending
-      refresh()
-    } else if (event.detail.error) {
+    }
+    refresh()
+    if (error) {
       const text = 'Save failed. Your edits are still here; retry.'
       ctx.dispatch(document, 'notification:show', { id: 'request_error', text, timeout: 0 })
     }

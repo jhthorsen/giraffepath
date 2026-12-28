@@ -219,7 +219,8 @@ A new package on ghcr.io is private. Make it public in the package settings on G
 Text files up to 2 MiB open in an editor (Markdown has a **Preview** link). Save with **Save** or Ctrl/Cmd+S. Files
 are decoded as UTF-8, otherwise Shift_JIS, EUC-JP, ISO-2022-JP or Windows-1252 is detected; another encoding can be
 chosen in the options menu, or on the download page if the text cannot be decoded. Saves keep the BOM, consistent
-line endings and the final newline; mixed line endings become LF. The last save wins. Binary, oversized and unknown
+line endings and the final newline; mixed line endings become LF. If the file has changed since you
+opened it, saving asks whether to overwrite it or reload. Binary, oversized and unknown
 files show a download page instead. Read-only ACLs give a read-only view. CodeJar and Prism are vendored locally;
 see `static/EDITOR-DEPENDENCIES.md`.
 

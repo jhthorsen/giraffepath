@@ -1,4 +1,6 @@
+use super::conditional::insert_etag;
 use crate::helpers::*;
+use crate::models::Preconditions;
 use crate::models::acl::Access;
 use crate::models::home::UserHome;
 use crate::models::text::{self, MAX_BYTES, TextEncoding};
@@ -42,7 +44,14 @@ pub(super) struct Save {
     csrf: String,
     source: String,
     encoding: String,
+    /// The version of the file that was edited, or `*` to overwrite any version.
+    etag: String,
 }
+
+/// HTML fragment asking what to do when the file is not the version that was edited.
+#[derive(Template)]
+#[template(path = "blob/conflict_notification.html")]
+struct ConflictNotification;
 
 /// HTML fragment patched into the editor after a successful save.
 #[derive(Template)]
@@ -180,8 +189,19 @@ pub async fn save(
     let Ok(Form(form)) = form else {
         return Err(err(StatusCode::BAD_REQUEST, "Invalid text save request"));
     };
-    let line_endings = save_document(&app, &session, &username, &rel_path, &url, form).await?;
-    render_page(SaveNotification { line_endings })
+    match save_document(&app, &session, &username, &rel_path, &url, form).await {
+        Ok((line_endings, file)) => {
+            let mut response = render_page(SaveNotification { line_endings })?;
+            insert_etag(response.headers_mut(), &file);
+            Ok(response)
+        }
+        Err(error) if error.status_code() == StatusCode::PRECONDITION_FAILED => {
+            let mut response = render_page(ConflictNotification)?;
+            *response.status_mut() = StatusCode::PRECONDITION_FAILED;
+            Ok(response)
+        }
+        Err(error) => Err(error),
+    }
 }
 
 fn blob_page(
@@ -237,7 +257,7 @@ async fn save_document(
     rel_path: &str,
     url: &OriginalUri,
     form: Save,
-) -> Result<text::LineEndings, ErrorTemplate> {
+) -> Result<(text::LineEndings, crate::models::FileEntry), ErrorTemplate> {
     // An expired session must not redirect: the fetch would follow it and the edits would be lost.
     let username = get_username_from_session(session, username, url)
         .await
@@ -267,12 +287,14 @@ async fn save_document(
             "Text editing is limited to files up to 2 MiB",
         ));
     }
+    let preconditions = Preconditions::new(Some(&form.etag), None);
+    preconditions.check(Some(&file))?;
     let bytes = text::encode(&form.source, &current, encoding).map_err(unprocessable)?;
     let line_endings = text::decode(&bytes, Some(encoding))
         .map_err(unprocessable)?
         .line_endings;
-    home.write_file(path, bytes).await?;
-    Ok(line_endings)
+    let file = home.write_file_if(path, bytes, preconditions).await?;
+    Ok((line_endings, file))
 }
 
 fn view_for(file: &crate::models::FileEntry, preview: bool) -> View {
@@ -496,6 +518,49 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn save_rejects_changes_made_since_the_editor_opened() {
+        let server = crate::app_state::TestApp::new();
+        let session = server.session().await;
+        session.insert("text_csrf", "token").await.unwrap();
+        let disk = server.path("a.txt");
+        let send = async |source: &str, etag: &str| {
+            let form = Save {
+                csrf: "token".into(),
+                source: source.into(),
+                encoding: "utf-8".into(),
+                etag: etag.into(),
+            };
+            let response = save(
+                State(server.app.clone()),
+                Path(("alice".into(), "a.txt".into())),
+                OriginalUri(axum::http::Uri::from_static("/alice/blob/a.txt")),
+                session.clone(),
+                Ok(Form(form)),
+            )
+            .await
+            .into_response();
+            let etag = response.headers().get(header::ETAG);
+            let etag = etag.map(|etag| etag.to_str().unwrap().to_owned());
+            (response.status().as_u16(), etag.unwrap_or_default())
+        };
+
+        std::fs::write(&disk, "opened").unwrap();
+        let home = server.app.homes.open("alice", "web").unwrap();
+        let opened = home.stat_file(FilePath::new("a.txt")).await.unwrap();
+        std::fs::write(&disk, "changed on disk").unwrap();
+        for etag in [opened.etag.as_deref().unwrap(), ""] {
+            assert_eq!(send("edited", etag).await.0, 412);
+            assert_eq!(std::fs::read_to_string(&disk).unwrap(), "changed on disk");
+        }
+
+        let (status, etag) = send("edited", "*").await;
+        assert_eq!(status, 200);
+        assert_eq!(std::fs::read_to_string(&disk).unwrap(), "edited");
+        assert_eq!(send("edited again", &etag).await.0, 200);
+        assert_eq!(std::fs::read_to_string(&disk).unwrap(), "edited again");
+    }
+
+    #[tokio::test]
     async fn save_returns_errors_without_redirecting_away_from_edits() {
         let session = Session::new(
             None,
@@ -511,6 +576,7 @@ mod tests {
                 csrf: "token".into(),
                 source: "text".into(),
                 encoding: "utf-8".into(),
+                etag: "*".into(),
             })),
         )
         .await
@@ -524,6 +590,7 @@ mod tests {
             csrf: "token".into(),
             source: source.into(),
             encoding: "utf-8".into(),
+            etag: "*".into(),
         };
         save_document(&app(), session, username, path, &url, form)
             .await

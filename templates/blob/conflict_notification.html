@@ -1,0 +1,9 @@
+<span hidden data-swap="append:#notifications" on:load="
+  ctx.dispatch(document, 'notification:dismiss', {id: 'request_error'});
+  ctx.dispatch(document, 'notification:show', {
+    id: 'text_conflict',
+    text: 'This file has changed since you opened it. Your edits are not saved.',
+    actions: [{id: 'overwrite', label: 'Overwrite'}, {id: 'reload', label: 'Reload'}],
+    timeout: 0,
+  });
+  el.remove()"></span>

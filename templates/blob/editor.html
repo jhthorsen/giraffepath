@@ -61,6 +61,8 @@
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <input type="hidden" name="name" value="{{ file.name }}">
     <input type="hidden" name="encoding" value="{{ encoding.label() }}">
+    {# Without autocomplete, the browser may restore the value from before a reload. #}
+    <input type="hidden" name="etag" value="{{ file.etag.as_deref().unwrap_or_default() }}" autocomplete="off">
     <textarea name="source" {% if !editable %}readonly{% endif %}
       style="width:100%;height:calc(100vh - 4.5rem)">{{ source }}</textarea>
     <div class="text-line-numbers" aria-hidden="true" hidden></div>

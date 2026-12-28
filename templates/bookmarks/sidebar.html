@@ -19,11 +19,11 @@
     {% endfor %}
   </ul>
 
-  {% if !bookmarked_directories.is_empty() %}
+  {% if !bookmarks.is_empty() %}
   <ul>
-    {% for location in bookmarked_directories %}
+    {% for location in bookmarks %}
     <li>
-      <a href="/{{ username | urlencode }}/browse/{{ location.rel_path | urlencode }}"><span class="icon"
+      <a href="/{{ username | urlencode }}/{% if location.is_dir %}browse{% else %}blob{% endif %}/{{ location.rel_path | urlencode }}"><span class="icon"
           aria-hidden="true">&#xf02e;</span>{{ location.name }}</a>
     </li>
     {% endfor %}

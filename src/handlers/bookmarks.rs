@@ -1,4 +1,6 @@
 use crate::helpers::*;
+use crate::models::acl::Access;
+use crate::models::home::UserHome;
 use std::path::Path as FsPath;
 
 #[derive(Deserialize)]
@@ -11,10 +13,11 @@ pub struct BookmarkQuery {
 pub struct Sidebar {
     username: String,
     common_locations: Vec<SidebarLocation>,
-    bookmarked_directories: Vec<SidebarLocation>,
+    bookmarks: Vec<SidebarLocation>,
 }
 
 pub struct SidebarLocation {
+    is_dir: bool,
     name: String,
     rel_path: String,
 }
@@ -43,31 +46,18 @@ pub async fn sidebar(
             .is_ok_and(|entry| entry.is_dir)
         {
             common_locations.push(SidebarLocation {
+                is_dir: true,
                 name: name.to_string(),
                 rel_path: name.to_string(),
             });
         }
     }
 
-    let mut bookmarked_directories = Vec::new();
-    for rel_path in home.read_bookmarks().await.unwrap_or_default() {
-        if valid_path(FsPath::new(&rel_path)).is_err() {
-            continue;
-        }
-        if let Ok(entry) = home.stat(FsPath::new(&rel_path)).await
-            && entry.is_dir
-        {
-            bookmarked_directories.push(SidebarLocation {
-                name: entry.name,
-                rel_path,
-            });
-        }
-    }
-
+    let bookmarks = bookmarked_locations(&home).await;
     let sidebar = Sidebar {
         username,
         common_locations,
-        bookmarked_directories,
+        bookmarks,
     };
     Ok(Html(sidebar.render()?).into_response())
 }
@@ -133,9 +123,73 @@ fn bookmark_return_url(username: &str, rel_path: &str, return_to: Option<&str>) 
     }
 }
 
+/// The bookmarked files and directories that exist and that the user may open.
+async fn bookmarked_locations(home: &UserHome) -> Vec<SidebarLocation> {
+    let mut locations = Vec::new();
+    for rel_path in home.read_bookmarks().await.unwrap_or_default() {
+        let path = FsPath::new(&rel_path);
+        if valid_path(path).is_err() {
+            continue;
+        }
+        if let Ok(entry) = home.stat_entry(path).await
+            && home.can_access(
+                path,
+                if entry.is_dir {
+                    Access::ReadDir
+                } else {
+                    Access::ReadFile
+                },
+            )
+        {
+            locations.push(SidebarLocation {
+                is_dir: entry.is_dir,
+                name: entry.name,
+                rel_path,
+            });
+        }
+    }
+    locations
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::models::home::Homes;
+    use std::fs;
+
+    #[tokio::test]
+    async fn bookmarked_files_and_directories_are_listed_when_they_can_be_opened() {
+        let root = std::env::temp_dir().join(format!(
+            "giraffepath-bookmarks-{:016x}",
+            rand::random::<u64>()
+        ));
+        fs::create_dir_all(root.join("alice/.config/giraffepath/acl")).unwrap();
+        let alice = root.join("alice").canonicalize().unwrap();
+        fs::create_dir_all(alice.join("docs")).unwrap();
+        fs::write(
+            alice.join(".config/giraffepath/acl/base.acl"),
+            "rw /docs\nrw /notes.md\nrw /gone.md\n",
+        )
+        .unwrap();
+        fs::write(alice.join("notes.md"), "n").unwrap();
+        fs::write(alice.join("private.md"), "p").unwrap();
+        let uris: String = ["docs", "notes.md", "private.md", "gone.md"]
+            .iter()
+            .map(|name| format!("file://{}\n", alice.join(name).display()))
+            .collect();
+        fs::create_dir_all(alice.join(".config/gtk-3.0")).unwrap();
+        fs::write(alice.join(".config/gtk-3.0/bookmarks"), uris).unwrap();
+
+        let homes = Homes::new(&root, &root.join("data"), false);
+        let locations = bookmarked_locations(&homes.open("alice", "web").unwrap()).await;
+        let _ = fs::remove_dir_all(&root);
+
+        let found: Vec<_> = locations
+            .iter()
+            .map(|location| (location.rel_path.as_str(), location.is_dir))
+            .collect();
+        assert_eq!(found, [("docs", true), ("notes.md", false)]);
+    }
 
     #[test]
     fn sidebar_can_refresh_even_when_no_bookmarks_remain() {
@@ -143,9 +197,10 @@ mod tests {
             let html = Sidebar {
                 username: "alice".into(),
                 common_locations: Vec::new(),
-                bookmarked_directories: paths
+                bookmarks: paths
                     .iter()
                     .map(|path| SidebarLocation {
+                        is_dir: true,
                         name: "projects".into(),
                         rel_path: (*path).into(),
                     })

@@ -16,9 +16,9 @@
 <li>
   <form id="browser_trash_form" action="/{{ username | urlencode }}/actions/trash/{{ rel_dir | urlencode }}"
     method="post" data-history="none" on:load data-confirm="Are you sure you want to move {count} files to the trash?"
-    data-confirm-count="tbody input[type=checkbox][name='id[]']:checked">
+    data-confirm-count="tbody input[type=checkbox][name='id[]']:checked" data-confirm-skip="shift">
     <button form="browser_trash_form" type="submit" disabled class="browser-action-trash" on:load
-      aria-label="Trash 0 files" data-kbd="meta+backspace,delete:browserActionTrash"><span
+      aria-label="Trash 0 files" data-kbd="meta+backspace,shift+meta+backspace,delete,shift+delete:browserActionTrash"><span
         class="icon" aria-hidden="true">&#xf014;</span></button>
   </form>
 </li>
@@ -174,7 +174,7 @@
           class="icon" aria-hidden="true">&#xf014;</span> <span class="label">Delete</span></button></li>
   </ul>
   <form id="file_trash_form" action="/{{ username | urlencode }}/actions/trash/{{ rel_dir | urlencode }}" method="post"
-    data-history="none" hidden data-confirm="Are you sure you want to move this to the trash?" on:load>
+    data-history="none" hidden data-confirm="Are you sure you want to move this to the trash?" data-confirm-skip="shift" on:load>
     <input type="hidden" name="id[]">
   </form>
 </main>

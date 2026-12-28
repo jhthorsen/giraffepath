@@ -407,7 +407,7 @@ function toggleBrowserRename($tr, edit) {
 }
 
 /**
- * Asks before moving the file to the trash, whatever files are selected.
+ * Asks before moving the file to the trash, whatever files are selected. Shift skips the question.
  * @param {HTMLTableRowElement} row
  * @returns {void}
  */

@@ -18,6 +18,7 @@ A GiraffePath process runs as a Unix user and serves `/home/<username>` (see [`G
 - [x] Download files
 - [x] Download directories
 - [x] Preview text files
+- [x] Preview HEIC, TIFF and camera raw images, and scale down large ones (with an [imagor](#image-previews) server)
 
 ### Authentication & Security
 
@@ -81,6 +82,8 @@ GiraffePath reads its settings from the environment and from a `.env` file in th
 | `HOST`, `PORT` | `127.0.0.1`, `3000` | Listen address. |
 | `SECURE_SESSION` | `true` | Send the session cookie only over HTTPS. Defaults to `false` in [offline builds](#running-offline). |
 | `GIRAFFEPATH_ALLOW_HIDDEN` | `false` | Let ACLs give access to hidden files and directories directly in the home, such as `~/.bashrc`. See [WebDAV credentials](#webdav-credentials). |
+| `GIRAFFEPATH_IMAGOR_CONCURRENCY` | `2` | How many images imagor converts at the same time. The others wait. See [Image previews](#image-previews). |
+| `GIRAFFEPATH_IMAGOR_URL` | | URL of an imagor server that makes previews of large images, and of HEIC, TIFF and camera raw images. See [Image previews](#image-previews). |
 | `GIRAFFEPATH_INDEX_INTERVAL` | `900` | Seconds between scans for files changed by other programs; `0` disables indexing. See [Search](#search). |
 | `GIRAFFEPATH_MAX_UPLOAD_BYTES` | `1000000000` | Maximum size of browser and WebDAV uploads. |
 
@@ -254,6 +257,33 @@ ACLs are stored in `~/.config/giraffepath/acl/` of the served home. Browser acce
 Common places for secrets (`.ssh`, `.gnupg`, `.aws`, `.env` and `.env.*`) are denied at any depth, also inside those directories. The default rules also keep caches, dependencies and build output out of [search](#search). A directory containing something that is denied or read-only cannot be moved, copied or trashed, and nothing can be moved or copied to where the rules do not allow writing. Patterns start with `/`, or with `**/` to match at any depth. Files and directories that the rules do not give read access to are left out of directory listings, both in the browser and over WebDAV, and the browser marks read-only ones with a padlock. A directory without read access also hides everything in it: with `- /work`, a rule such as `rw /work/public` has no effect. To give access to `/work/public`, also allow `/work`. A pattern such as `/work/**` does not match `/work` itself, so write `/work` instead. ACL changes apply to the next request. Deleting a credential revokes its password for new requests and removes its ACL file; a request already in progress may finish. To replace a password without downtime, create another credential, configure its ACL and update your client before deleting the old credential.
 
 Credential metadata and hashes are stored in `~/.config/giraffepath/app_credentials` of the served home, one `created_at:connection_id:password_hash` record per line (dates use `YYYY-MM-DD`), with mode `0600` and atomic replacement. Credentials are loaded into memory on first access, not at startup. Manage credentials through the Account page; do not edit these files by hand or run multiple application processes against the same credential store.
+
+## Image previews
+
+Photos can be many times larger than what the screen can show, which makes them slow to open over the internet. Most browsers cannot show HEIC photos and TIFF images, and none can show camera raw files, such as DNG, NEF, ARW, CR3 and RAF. Set `GIRAFFEPATH_IMAGOR_URL` to let an [imagor](https://github.com/cshum/imagor) server make smaller previews in WebP format, which all browsers can show:
+
+```sh
+podman run -d --name imagor -p 127.0.0.1:8000:8000 \
+  -e IMAGOR_UNSAFE=1 -e UPLOAD_LOADER_ENABLE=1 \
+  -e UPLOAD_LOADER_MAX_ALLOWED_SIZE=268435456 \
+  -e HTTP_LOADER_DISABLE=1 \
+  -e IMAGOR_PROCESS_CONCURRENCY=2 -e IMAGOR_PROCESS_QUEUE_SIZE=20 \
+  -e VIPS_MAX_RESOLUTION=150000000 \
+  docker.io/shumc/imagor:1.11.1
+```
+
+With this example, the setting is `GIRAFFEPATH_IMAGOR_URL=http://127.0.0.1:8000`.
+
+- imagor only accepts uploads in its "unsafe" mode, which has no authentication. Anyone who can connect to it can use it, so keep it on a loopback address or a private container network.
+- GiraffePath sends the content of the image, without its name or the user. Nothing is stored on the server; the browser keeps the preview.
+- Previews are at most 1600 pixels wide or high on phones, 2560 on most other screens, and 4096 on the largest ones and after clicking the image to view it in full size. They are only made of files up to 256 MiB. Downloading always gives the original file.
+- JPEG, PNG and WebP images up to 512 KiB are shown as they are, and so are all GIF and SVG images. The original is also shown if imagor cannot scale it.
+- GiraffePath sends two images at a time, since large photos need much memory. Set `GIRAFFEPATH_IMAGOR_CONCURRENCY` to change that, and start imagor with the same `IMAGOR_PROCESS_CONCURRENCY`.
+- Raw files are developed by imagor, so the colors can differ from the JPEG made by the camera. imagor reads Canon CR2 files in another way than the others, which may give a small preview.
+
+Without the setting, images are never scaled, HEIC and TIFF images are only shown in Safari, and raw files can only be downloaded.
+
+Videos are sent to the browser as they are. H.264 plays everywhere, but HEVC, which iPhones record by default, needs Safari or a browser and system with support for it. If a file cannot be shown, GiraffePath offers to download it instead.
 
 ## Search
 

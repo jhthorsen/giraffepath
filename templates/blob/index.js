@@ -1,9 +1,15 @@
 /**
- * Offers to download a file that the browser cannot show.
+ * Shows the original of an image that could not be scaled, or else offers to download the file.
  * @param {HTMLElement} el Media element that failed.
  * @returns {void}
  */
 function onBlobMediaError(el) {
+  const picture = el.closest('picture')
+  if (picture?.dataset.originalSrc) {
+    const {originalSrc} = picture.dataset
+    delete picture.dataset.originalSrc
+    return setBlobImage(picture, originalSrc)
+  }
   /** @type {HTMLElement|null} */
   const wrapper = el.closest('.media-wrapper')
   /** @type {HTMLElement|null} */
@@ -15,11 +21,16 @@ function onBlobMediaError(el) {
 
 /**
  * Handles media that failed before its error handler was added.
- * @param {HTMLMediaElement} el
+ * @param {HTMLImageElement|HTMLMediaElement} el
  * @returns {void}
  */
 function onBlobMediaLoad(el) {
-  if (el.error) onBlobMediaError(el)
+  if (el instanceof HTMLMediaElement) {
+    if (el.error) onBlobMediaError(el)
+  } else if (el.complete && !el.naturalWidth) {
+    // An SVG image can also have no size, so load it again to find out if it fails.
+    el.src = el.src
+  }
 }
 
 /**
@@ -67,6 +78,24 @@ function handleBlobPreviousImage(_el, evt) {
 }
 
 /**
+ * Replaces a scaled image with a larger one, once that has loaded.
+ * @param {HTMLInputElement} el Checked when the image is shown in full size.
+ * @returns {void}
+ */
+function loadBlobFullSize(el) {
+  /** @type {HTMLElement|null} */
+  const picture = $(el.parentElement, 'picture')
+  const url = picture?.dataset.fullSrc
+  if (!el.checked || !url) return
+  delete picture.dataset.fullSrc
+  // The original, shown when scaling failed, is already the largest.
+  if (!$(picture, 'source')) return
+  const image = new Image()
+  image.onload = () => $(picture, 'source') && setBlobImage(picture, url)
+  image.src = url
+}
+
+/**
  * Makes the file list return to this image, instead of the one that was opened from there.
  * @param {HTMLElement} el
  * @returns {void}
@@ -78,6 +107,17 @@ function rememberBlobPosition(el) {
   const key = `giraffepath:browserPosition:${directory}`
   const position = JSON.parse(sessionStorage.getItem(key) || 'null') || {index: -1}
   sessionStorage.setItem(key, JSON.stringify({...position, path}))
+}
+
+/**
+ * Shows this file, whatever the size of the screen.
+ * @param {HTMLElement} picture
+ * @param {string} url
+ * @returns {void}
+ */
+function setBlobImage(picture, url) {
+  $(picture, 'source', (i) => i.remove())
+  $(picture, 'img').src = url
 }
 
 /**

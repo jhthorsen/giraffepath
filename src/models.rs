@@ -9,6 +9,6 @@ pub mod tower_sessions_file_store;
 pub mod trash_info;
 
 use error::Error;
-pub use file_entry::FileEntry;
+pub use file_entry::{FileEntry, ImageConversion};
 pub use precondition::Preconditions;
 pub use trash_info::TrashInfo;

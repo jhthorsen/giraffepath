@@ -16,6 +16,7 @@ mod browse;
 mod conditional;
 mod create;
 mod office;
+mod preview;
 mod raw;
 mod search;
 pub mod static_files;
@@ -74,6 +75,7 @@ pub fn routes(state: super::AppState) -> axum::Router {
         DefaultPredicate::new().and(NotForContentType::const_new("font/")),
     ))
     .route("/office/file", get(office::file))
+    .route("/{username}/preview/{*file}", get(preview::get))
     .route("/{username}/raw/{*file}", get(raw::get))
     .route("/{username}/webdav", any(webdav::serve_from_root))
     .route("/{username}/webdav/", any(webdav::serve_from_root))

@@ -1,12 +1,17 @@
 use crate::helpers::env_or;
 use crate::models::credentials::CredentialStore;
 use crate::models::home::Homes;
+use std::num::NonZeroU16;
+use std::sync::Arc;
+use tokio::sync::Semaphore;
 
 #[derive(Clone)]
 pub struct AppState {
     pub credentials: CredentialStore,
     /// The home directories served by this instance.
     pub homes: Homes,
+    /// Converts images that browsers cannot show, if configured.
+    pub imagor: Option<Imagor>,
     #[cfg(not(feature = "offline"))]
     pub oauth_client: crate::oidc::BasicClient,
     pub office: Office,
@@ -30,6 +35,7 @@ impl AppState {
         Self {
             credentials: CredentialStore::new(root),
             homes,
+            imagor: None,
             #[cfg(not(feature = "offline"))]
             oauth_client: oauth2::basic::BasicClient::new(oauth2::ClientId::new("test".into()))
                 .set_auth_uri(
@@ -49,6 +55,58 @@ impl AppState {
             #[cfg(not(feature = "offline"))]
             userinfo_url: "https://auth.example.com/userinfo".into(),
         }
+    }
+}
+
+/// An imagor server that accepts uploads.
+#[derive(Clone)]
+pub struct Imagor {
+    pub client: reqwest::Client,
+    base_url: reqwest::Url,
+    /// Keeps a few large photos from using all the memory of the imagor server.
+    pub limiter: Arc<Semaphore>,
+}
+
+impl Imagor {
+    /// Uses the server at `GIRAFFEPATH_IMAGOR_URL`, if it is set, for at most
+    /// `GIRAFFEPATH_IMAGOR_CONCURRENCY` images at the same time.
+    pub fn from_env() -> Option<Self> {
+        let url = env_or("GIRAFFEPATH_IMAGOR_URL", "");
+        let url = url.trim();
+        let concurrency = env_or("GIRAFFEPATH_IMAGOR_CONCURRENCY", "2")
+            .trim()
+            .parse::<NonZeroU16>()
+            .expect("GIRAFFEPATH_IMAGOR_CONCURRENCY= must be a number from 1 to 65535");
+        (!url.is_empty())
+            .then(|| Self::new(url, concurrency).expect("A valid GIRAFFEPATH_IMAGOR_URL"))
+    }
+
+    pub fn new(url: &str, concurrency: NonZeroU16) -> Result<Self, String> {
+        let base_url = format!("{}/", url.trim_end_matches('/'));
+        let base_url = reqwest::Url::parse(&base_url).map_err(|err| err.to_string())?;
+        if !matches!(base_url.scheme(), "http" | "https") {
+            return Err("Not an HTTP URL".into());
+        }
+        Ok(Self {
+            client: reqwest::Client::builder()
+                .redirect(reqwest::redirect::Policy::none())
+                .timeout(std::time::Duration::from_secs(60))
+                .build()
+                .map_err(|err| err.to_string())?,
+            base_url,
+            limiter: Arc::new(Semaphore::new(concurrency.get().into())),
+        })
+    }
+
+    /// Converts an uploaded image to WebP, which can be transparent, and scales it down if it is
+    /// wider or higher than `size` pixels.
+    pub fn convert_url(&self, size: u32) -> reqwest::Url {
+        // Uploads only work with "unsafe" URLs, which are not signed.
+        self.base_url
+            .join(&format!(
+                "unsafe/fit-in/{size}x{size}/filters:format(webp):quality(80)/"
+            ))
+            .expect("A path that can be added to any HTTP URL")
     }
 }
 

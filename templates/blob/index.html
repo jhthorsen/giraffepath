@@ -20,7 +20,7 @@
 {% block search_directory %}{{ self.parent_directory() | urlencode }}{% endblock %}
 
 {% block browser_content %}
-<main class="blob-page" {% if file.guess_mime().type_() == "image" %}data-rel-path="{{ file.rel_path }}" {% endif %}
+<main class="blob-page" {% if self.image_route().is_some() %}data-rel-path="{{ file.rel_path }}" {% endif %}
   on:load="rememberBlobPosition(el)"
   data-kbd="Escape:handleBlobPageEscape; ArrowRight,j:handleBlobNextImage; ArrowLeft,k:handleBlobPreviousImage" data-kbd-go-back="h,Backspace">
   <header class="offscreen">
@@ -32,10 +32,22 @@
   {% include "blob/download.html" %}
   {% else if file.is_markdown() %}
   <section class="markdown-preview" aria-label="Markdown preview">{{ self.markdown_html() | safe }}</section>
-  {% else if mime.type_() == "image" %}
+  {% else if let Some(route) = self.image_route() %}
   <label class="media-wrapper">
-    <input type="checkbox" class="offscreen" title="Click to view full size" data-title-keep>
-    <img src="/{{ username | urlencode }}/raw/{{ file.rel_path | urlencode }}" alt="Picture of {{ file.name }}">
+    <input type="checkbox" class="offscreen" title="Click to view full size" data-title-keep
+      on:load on:change="loadBlobFullSize(el)">
+    {% if *route == "preview" %}
+    <picture data-full-src="/{{ username | urlencode }}/{{ route }}/{{ file.rel_path | urlencode }}?size=4096" {% if self.has_original_fallback() %}data-original-src="/{{ username | urlencode }}/raw/{{ file.rel_path | urlencode }}" {% endif %}>
+      {# Phones, also when they are turned, and then large screens with many pixels. #}
+      <source media="(max-width: 48rem), (max-height: 30rem)" srcset="/{{ username | urlencode }}/{{ route }}/{{ file.rel_path | urlencode }}?size=1600">
+      <source media="(min-width: 161rem), (min-width: 107rem) and (min-resolution: 1.5dppx)" srcset="/{{ username | urlencode }}/{{ route }}/{{ file.rel_path | urlencode }}?size=4096">
+      <img src="/{{ username | urlencode }}/{{ route }}/{{ file.rel_path | urlencode }}?size=2560" alt="Picture of {{ file.name }}" on:load="onBlobMediaLoad(el)"
+        on:error="onBlobMediaError(el)">
+    </picture>
+    {% else %}
+    <img src="/{{ username | urlencode }}/{{ route }}/{{ file.rel_path | urlencode }}" alt="Picture of {{ file.name }}" on:load="onBlobMediaLoad(el)"
+      on:error="onBlobMediaError(el)">
+    {% endif %}
   </label>
   {% if let Some(path) = previous_image %}
   <a class="blob-image-link blob-image-previous" href="/{{ username | urlencode }}/blob/{{ path | urlencode }}"
@@ -45,6 +57,7 @@
   <a class="blob-image-link blob-image-next" href="/{{ username | urlencode }}/blob/{{ path | urlencode }}"
     data-history="replaceState" aria-label="Next image"><span class="icon" aria-hidden="true">&#xf054;</span></a>
   {% endif %}
+  {% include "blob/download.html" %}
   {% else if mime.type_() == "audio" %}
   <div class="media-wrapper">
     <canvas></canvas>
@@ -219,6 +232,11 @@
       justify-content: flex-start;
       cursor: zoom-in;
 
+      /* Only chooses a file for the image. */
+      picture {
+        display: contents;
+      }
+
       img {
         flex: none;
         max-width: 100%;
@@ -271,7 +289,8 @@
       display: block;
     }
 
-    input:checked+img {
+    input:checked~img,
+    input:checked+picture img {
       max-width: none;
       max-height: none;
       width: auto;
@@ -367,7 +386,8 @@
   }
 
   @media (prefers-reduced-motion: reduce) {
-    main.blob-page input:checked+img {
+    main.blob-page input:checked~img,
+    main.blob-page input:checked+picture img {
       animation: none;
     }
   }

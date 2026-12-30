@@ -160,6 +160,7 @@ async fn serve() {
     let state = AppState {
         credentials: models::credentials::CredentialStore::new(root_dir),
         homes,
+        imagor: app_state::Imagor::from_env(),
         #[cfg(not(feature = "offline"))]
         oauth_client,
         office: app_state::Office::from_env(),

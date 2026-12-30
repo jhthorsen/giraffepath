@@ -3,6 +3,19 @@ use std::path::Path;
 
 const MAX_PLAIN_TEXT_SIZE: u64 = 2 * 1024 * 1024;
 
+/// The kind of image that an imagor server makes previews of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ImageConversion {
+    /// Safari can show these.
+    Heic,
+    /// Camera raw files, which no browser can show.
+    Raw,
+    /// Every browser can show these, but they may be much larger than the screen.
+    Scale,
+    /// Safari can show these.
+    Tiff,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FileEntry {
     pub name: String,
@@ -46,6 +59,22 @@ impl FileEntry {
             mime_guess::mime::TEXT_STAR
         } else {
             mime_guess::mime::APPLICATION_OCTET_STREAM
+        }
+    }
+
+    /// Goes by the extension, since many of these have no known MIME type.
+    pub fn image_conversion(&self) -> Option<ImageConversion> {
+        if self.is_dir {
+            return None;
+        }
+        match self.extension()?.to_ascii_lowercase().as_str() {
+            "heic" | "heif" | "hif" => Some(ImageConversion::Heic),
+            "3fr" | "arw" | "cr2" | "cr3" | "crw" | "dcr" | "dng" | "erf" | "iiq" | "kdc"
+            | "mrw" | "nef" | "nrw" | "orf" | "pef" | "raf" | "raw" | "rw2" | "rwl" | "sr2"
+            | "srf" | "srw" | "x3f" => Some(ImageConversion::Raw),
+            "jpeg" | "jpg" | "png" | "webp" => Some(ImageConversion::Scale),
+            "tif" | "tiff" => Some(ImageConversion::Tiff),
+            _ => None,
         }
     }
 

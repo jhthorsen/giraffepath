@@ -1,12 +1,15 @@
 use super::conditional::insert_etag;
 use crate::helpers::*;
-use crate::models::Preconditions;
 use crate::models::acl::Access;
 use crate::models::home::UserHome;
 use crate::models::text::{self, MAX_BYTES, TextEncoding};
+use crate::models::{ImageConversion, Preconditions};
 use axum::{Form, extract::rejection::FormRejection, http::header};
 use serde::Deserialize;
 use std::path::Path as FilePath;
+
+/// Images up to this size are shown as they are, since scaling them saves little.
+const MAX_UNSCALED_SIZE: u64 = 512 * 1024;
 
 #[derive(Deserialize)]
 pub(super) struct BlobQuery {
@@ -83,6 +86,8 @@ pub struct Page {
     download: bool,
     /// Whether the file can be moved to the trash.
     can_trash: bool,
+    /// Whether images that browsers cannot show are converted.
+    converts_images: bool,
     /// Paths of the images before and after this one in the file list.
     previous_image: Option<String>,
     next_image: Option<String>,
@@ -95,6 +100,16 @@ pub struct Page {
 impl Page {
     fn can_edit_text(&self) -> bool {
         self.file.is_markdown() && !self.download && self.file.size <= MAX_BYTES as u64
+    }
+
+    /// Whether every browser can show the file itself, when it cannot be scaled.
+    fn has_original_fallback(&self) -> bool {
+        self.file.image_conversion() == Some(ImageConversion::Scale)
+    }
+
+    /// The route that serves the file as an image, if it is one.
+    fn image_route(&self) -> Option<&'static str> {
+        image_route(&self.file, self.converts_images)
     }
 
     fn markdown_html(&self) -> String {
@@ -120,6 +135,7 @@ impl Page {
             file,
             download: false,
             can_trash: false,
+            converts_images: false,
             previous_image: None,
             next_image: None,
             choose_encoding: false,
@@ -151,9 +167,10 @@ pub async fn get(
     let path = FilePath::new(&rel_path);
     valid_path(path)?;
 
+    let converts_images = app.imagor.is_some();
     let home = app.homes.open(&username, "web")?;
     let file = home.stat_entry(path).await?;
-    let view = view_for(&file, query.preview);
+    let view = view_for(&file, query.preview, converts_images);
     let can_trash = home.can_access(path, Access::Write);
     match view {
         View::Directory => {
@@ -165,16 +182,17 @@ pub async fn get(
             return Ok(Redirect::to(&destination).into_response());
         }
         View::Download | View::Media | View::Office => {
-            let (previous_image, next_image) = if is_image(&file) {
+            let (previous_image, next_image) = if image_route(&file, converts_images).is_some() {
                 let directory = path.parent().unwrap_or(FilePath::new(""));
                 // The image can still be shown when its directory cannot be listed.
                 let files = home.read_dir(directory).await.unwrap_or_default();
-                image_neighbors(files, &file.rel_path)
+                image_neighbors(files, &file.rel_path, converts_images)
             } else {
                 (None, None)
             };
             return render_page(Page {
                 can_trash,
+                converts_images,
                 previous_image,
                 next_image,
                 download: view == View::Download,
@@ -249,9 +267,10 @@ pub async fn save(
 fn image_neighbors(
     files: Vec<crate::models::FileEntry>,
     rel_path: &str,
+    converts_images: bool,
 ) -> (Option<String>, Option<String>) {
     let mut images = crate::models::file_entry::sort_for_listing(files);
-    images.retain(|file| !file.is_dir && is_image(file));
+    images.retain(|file| !file.is_dir && image_route(file, converts_images).is_some());
     let Some(index) = images.iter().position(|file| file.rel_path == rel_path) else {
         return (None, None);
     };
@@ -259,8 +278,15 @@ fn image_neighbors(
     (index.checked_sub(1).and_then(path), path(index + 1))
 }
 
-fn is_image(file: &crate::models::FileEntry) -> bool {
-    file.guess_mime().type_() == "image"
+/// The route that serves a file as an image, if it is one that can be shown.
+fn image_route(file: &crate::models::FileEntry, converts_images: bool) -> Option<&'static str> {
+    match file.image_conversion() {
+        Some(ImageConversion::Scale) if file.size <= MAX_UNSCALED_SIZE => Some("raw"),
+        Some(_) if converts_images => Some("preview"),
+        Some(ImageConversion::Raw) => None,
+        Some(ImageConversion::Heic | ImageConversion::Scale | ImageConversion::Tiff) => Some("raw"),
+        None => (file.guess_mime().type_() == "image").then_some("raw"),
+    }
 }
 
 /// Reads a whole text file, or returns no document if it is too large or cannot be decoded.
@@ -337,9 +363,14 @@ async fn save_document(
     Ok((line_endings, file))
 }
 
-fn view_for(file: &crate::models::FileEntry, preview: bool) -> View {
+fn view_for(file: &crate::models::FileEntry, preview: bool, converts_images: bool) -> View {
     if file.is_dir {
         return View::Directory;
+    }
+    match file.image_conversion() {
+        Some(ImageConversion::Raw) if !converts_images => return View::Download,
+        Some(_) => return View::Media,
+        None => {}
     }
     let mime = file.guess_mime();
     if file.is_text() {
@@ -381,6 +412,7 @@ mod tests {
                 content: String::new(),
                 download: true,
                 can_trash: true,
+                converts_images: false,
                 previous_image: None,
                 next_image: None,
                 choose_encoding,
@@ -473,26 +505,29 @@ mod tests {
     #[test]
     fn image_neighbors_follow_the_file_list() {
         let files = || {
-            let mut files: Vec<_> = ["c.png", "B.jpg", "a.png", "b.mov", ".b.png", "b.txt"]
-                .map(|name| file(name, 10))
-                .into();
+            let mut files: Vec<_> = [
+                "c.png", "B.jpg", "a.png", "b.mov", "b.dng", ".b.png", "b.txt",
+            ]
+            .map(|name| file(name, 10))
+            .into();
             files.push(crate::models::FileEntry {
                 is_dir: true,
                 ..file("album.png", 0)
             });
             files
         };
-        let neighbors = |rel_path| {
-            let (previous, next) = image_neighbors(files(), rel_path);
+        let neighbors = |rel_path, converts_images| {
+            let (previous, next) = image_neighbors(files(), rel_path, converts_images);
             (previous.unwrap_or_default(), next.unwrap_or_default())
         };
         let expect = |previous: &str, next: &str| (previous.to_string(), next.to_string());
-        assert_eq!(neighbors("a.png"), expect("", "B.jpg"));
-        assert_eq!(neighbors("B.jpg"), expect("a.png", "c.png"));
-        assert_eq!(neighbors("c.png"), expect("B.jpg", ""));
-        assert_eq!(neighbors("missing.png"), expect("", ""));
+        assert_eq!(neighbors("a.png", false), expect("", "B.jpg"));
+        assert_eq!(neighbors("B.jpg", false), expect("a.png", "c.png"));
+        assert_eq!(neighbors("c.png", false), expect("B.jpg", ""));
+        assert_eq!(neighbors("B.jpg", true), expect("b.dng", "c.png"));
+        assert_eq!(neighbors("missing.png", false), expect("", ""));
         assert_eq!(
-            image_neighbors(vec![file("a.png", 10)], "a.png"),
+            image_neighbors(vec![file("a.png", 10)], "a.png", false),
             (None, None)
         );
     }
@@ -530,6 +565,44 @@ mod tests {
     }
 
     #[test]
+    fn images_are_converted_only_when_possible() {
+        let large = MAX_UNSCALED_SIZE + 1;
+        for (name, size, converts_images, view, route) in [
+            ("a.heic", 1024, true, View::Media, Some("preview")),
+            ("a.heic", 1024, false, View::Media, Some("raw")),
+            ("a.DNG", 1024, true, View::Media, Some("preview")),
+            ("a.dng", 1024, false, View::Download, None),
+            // This has no known MIME type.
+            ("a.3fr", 1024, true, View::Media, Some("preview")),
+            ("a.png", 1024, true, View::Media, Some("raw")),
+            ("a.png", large, true, View::Media, Some("preview")),
+            ("a.JPG", large, false, View::Media, Some("raw")),
+            ("a.tif", 1024, true, View::Media, Some("preview")),
+            ("a.TIFF", 1024, false, View::Media, Some("raw")),
+            ("a.gif", large, true, View::Media, Some("raw")),
+            ("a.svg", large, true, View::Media, Some("raw")),
+            ("a.mov", 1024, true, View::Media, None),
+        ] {
+            let ctx = RequestContext {
+                csr: false,
+                nonce: "test".into(),
+            };
+            assert_eq!(view_for(&file(name, size), false, converts_images), view);
+            let page = Page {
+                converts_images,
+                ..Page::new(ctx, "alice".into(), file(name, size))
+            };
+            assert_eq!(page.image_route(), route, "{name}");
+            let html = page.render().unwrap();
+            assert_eq!(
+                html.contains(&format!("/alice/preview/{name}")),
+                route == Some("preview"),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
     fn media_urls_escape_special_characters() {
         for name in ["a #1?.mov", "a #1?.mp3", "a #1?.png", "a #1?.pdf"] {
             let html = preview(name, "", false);
@@ -563,6 +636,7 @@ mod tests {
             content: content.into(),
             download: false,
             can_trash: false,
+            converts_images: false,
             previous_image: None,
             next_image: None,
             choose_encoding: false,
@@ -585,6 +659,7 @@ mod tests {
             content: String::new(),
             download: false,
             can_trash: false,
+            converts_images: false,
             previous_image: None,
             next_image: None,
             choose_encoding: false,
@@ -766,7 +841,7 @@ mod tests {
     fn view_for_routes_files_by_type_and_size() {
         let mut directory = file("Documents", 0);
         directory.is_dir = true;
-        assert_eq!(view_for(&directory, false), View::Directory);
+        assert_eq!(view_for(&directory, false, true), View::Directory);
         let big = 10 * MAX_BYTES as u64;
         for (name, size, preview, view) in [
             ("README.md", 1024, false, View::Text),
@@ -785,8 +860,10 @@ mod tests {
             ("report.docx", big, false, View::Office),
             ("data.unknown", 1024, true, View::Download),
             ("archive.zip", 1024, false, View::Download),
+            ("photo.HEIC", big, false, View::Media),
+            ("photo.nef", big, false, View::Download),
         ] {
-            assert_eq!(view_for(&file(name, size), preview), view, "{name}");
+            assert_eq!(view_for(&file(name, size), preview, false), view, "{name}");
         }
     }
 }

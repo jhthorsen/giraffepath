@@ -26,6 +26,7 @@
 - `UserHome` methods that change files must call `notify`, so the search index is updated. Increase `VERSION` in `index.rs` when the schema or text extraction changes; the database is then rebuilt.
 - The search database uses sqlx. Use the checked macros (`sqlx::query!` and friends) for fixed SQL; they are checked at build time against the SQLite database of `DATABASE_URL` in `.env`. Its schema is `src/models/home/schema.sql`. After changing it, run `contrib/sqlx-schema` (needs `sqlite3`) to update the tables in that database.
 - Only parse documents in the `giraffepath extract` child process, never in the server process.
+- Never parse images in the server process. `handlers/preview.rs` sends large images, HEIC, TIFF and camera raw files to an imagor server (`GIRAFFEPATH_IMAGOR_URL`), without the name of the file or the user.
 
 ## Testing conventions
 

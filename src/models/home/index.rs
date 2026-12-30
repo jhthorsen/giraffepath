@@ -13,7 +13,7 @@ use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsE
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-/// Directory inside each served home with that user's search database.
+/// Directory inside each served home with that user's search database and thumbnails.
 pub(super) const INDEX_DIR: &str = ".cache/giraffepath";
 
 const DATABASE_NAME: &str = "search.db";

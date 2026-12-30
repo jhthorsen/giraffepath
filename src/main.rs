@@ -92,6 +92,19 @@ fn start_indexer(homes: &mut models::home::Homes) {
     }
 }
 
+/// Reads which thumbnails to keep from `GIRAFFEPATH_THUMBNAIL_MAX_BYTES`, for each home
+/// directory, and `GIRAFFEPATH_THUMBNAIL_MAX_DAYS`.
+fn thumbnail_limits() -> models::home::ThumbnailLimits {
+    models::home::ThumbnailLimits {
+        max_bytes: env_or("GIRAFFEPATH_THUMBNAIL_MAX_BYTES", "1000000000")
+            .parse()
+            .expect("GIRAFFEPATH_THUMBNAIL_MAX_BYTES= must be a number of bytes"),
+        max_days: env_or("GIRAFFEPATH_THUMBNAIL_MAX_DAYS", "30")
+            .parse()
+            .expect("GIRAFFEPATH_THUMBNAIL_MAX_DAYS= must be a number of days"),
+    }
+}
+
 fn main() {
     // The indexer runs this program again for each file it extracts text from.
     let mut args = std::env::args().skip(1);
@@ -157,6 +170,7 @@ async fn serve() {
         "Offline build: anyone who can connect from this machine is signed in without a password"
     );
     start_indexer(&mut homes);
+    homes.start_thumbnail_cleanup(thumbnail_limits());
     let state = AppState {
         credentials: models::credentials::CredentialStore::new(root_dir),
         homes,

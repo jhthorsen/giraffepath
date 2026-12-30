@@ -2,8 +2,8 @@
 //!
 //! The process runs as the user who owns the files, so the operating system enforces
 //! permissions. On top of that, every request is restricted by the connection's ACL, and
-//! the GiraffePath data directories (sessions, credentials, ACLs and search databases) are
-//! never reachable.
+//! the GiraffePath data directories (sessions, credentials, ACLs, search databases and
+//! thumbnails) are never reachable.
 
 use super::acl::{Access, Acl};
 use super::{Error, FileEntry, Preconditions, TrashInfo};
@@ -19,9 +19,11 @@ mod indexer;
 mod ops;
 mod search;
 mod streams;
+mod thumbnails;
 
 pub use extract::{EXTRACT_COMMAND, Extractor, run_extract_command};
 pub use search::{ContentMatch, SearchResults, SnippetPart, highlight_name};
+pub use thumbnails::ThumbnailLimits;
 
 use indexer::{Change, ChangeSender, Indexer};
 
@@ -29,6 +31,9 @@ type Result<T> = std::result::Result<T, Error>;
 
 /// Receives a stream of file or archive chunks.
 pub type ChunkReceiver = mpsc::Receiver<Result<Vec<u8>>>;
+
+/// How often unused thumbnails are removed.
+const THUMBNAIL_CLEANUP_INTERVAL: Duration = Duration::from_secs(60 * 60);
 
 const MAX_ARCHIVE_ENTRIES: usize = 10_000;
 const MAX_ARCHIVE_INPUT_SIZE: u64 = 1024 * 1024 * 1024;
@@ -117,6 +122,29 @@ impl Homes {
         let indexer = Indexer::new(self.clone(), extractor);
         indexer::start(indexer, receiver, interval);
         self.changes = sender;
+    }
+
+    /// Removes unused thumbnails from all served homes, now and then from a background task.
+    /// Must be called from a Tokio runtime.
+    pub fn start_thumbnail_cleanup(&self, limits: ThumbnailLimits) {
+        let homes = self.clone();
+        tokio::spawn(async move {
+            let mut interval = tokio::time::interval(THUMBNAIL_CLEANUP_INTERVAL);
+            loop {
+                interval.tick().await;
+                let homes = homes.clone();
+                let clean = move || {
+                    for home in homes.served() {
+                        if let Err(error) = thumbnails::clean(home.home(), limits) {
+                            tracing::warn!(%error, home = %home.home().display(), "Could not remove unused thumbnails");
+                        }
+                    }
+                };
+                if let Err(error) = tokio::task::spawn_blocking(clean).await {
+                    tracing::error!(%error, "Thumbnail cleanup failed");
+                }
+            }
+        });
     }
 
     /// Opens every served home directory once, with the ACL that limits all connections.
@@ -339,6 +367,19 @@ impl UserHome {
             .await
     }
 
+    /// Returns the stored thumbnail of this version of an image, if there is one. Problems are
+    /// only logged, since a new thumbnail can be made.
+    pub async fn read_thumbnail(&self, file: &FileEntry) -> Option<Vec<u8>> {
+        self.check_access(Path::new(&file.rel_path), Access::ReadFile)
+            .ok()?;
+        let etag = file.etag.clone()?;
+        let read = move |home: &Path| Ok(thumbnails::read(home, &etag));
+        self.run(read).await.ok()?.unwrap_or_else(|error| {
+            tracing::warn!(%error, "Could not read a thumbnail");
+            None
+        })
+    }
+
     pub async fn read_trash(&self) -> Result<Vec<TrashInfo>> {
         self.run(ops::read_trash).await
     }
@@ -407,6 +448,18 @@ impl UserHome {
         let rel_path = clean_path(rel_path);
         self.check_access(&rel_path, Access::ReadFile)?;
         self.run(move |home| ops::stat(home, &rel_path)).await
+    }
+
+    /// Keeps the thumbnail of this version of an image for `read_thumbnail`. Problems are only
+    /// logged, since it can be made again.
+    pub async fn store_thumbnail(&self, file: &FileEntry, content: Vec<u8>) {
+        let Some(etag) = file.etag.clone() else {
+            return;
+        };
+        let store = move |home: &Path| Ok(thumbnails::store(home, &etag, &content));
+        if let Ok(Err(error)) = self.run(store).await {
+            tracing::warn!(%error, "Could not store a thumbnail");
+        }
     }
 
     pub async fn write_file(&self, rel_path: &Path, content: Vec<u8>) -> Result<FileEntry> {

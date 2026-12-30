@@ -10,6 +10,8 @@ use std::path::Path as FilePath;
 
 /// Images up to this size are shown as they are, since scaling them saves little.
 const MAX_UNSCALED_SIZE: u64 = 512 * 1024;
+/// The same for thumbnails, since there can be many of them.
+const MAX_UNSCALED_THUMBNAIL_SIZE: u64 = 64 * 1024;
 
 #[derive(Deserialize)]
 pub(super) struct BlobQuery {
@@ -260,6 +262,22 @@ pub async fn save(
             Ok(response)
         }
         Err(error) => Err(error),
+    }
+}
+
+/// The route that serves a small version of an image, or the file itself if it is not too large.
+pub(super) fn thumbnail_route(
+    file: &crate::models::FileEntry,
+    converts_images: bool,
+) -> Option<&'static str> {
+    let conversion = file.image_conversion();
+    match conversion {
+        Some(ImageConversion::Scale) if file.size <= MAX_UNSCALED_THUMBNAIL_SIZE => Some("raw"),
+        Some(_) if converts_images => Some("preview"),
+        Some(ImageConversion::Scale) | None => (file.size <= MAX_UNSCALED_SIZE
+            && file.guess_mime().type_() == "image")
+            .then_some("raw"),
+        Some(_) => None,
     }
 }
 
@@ -623,6 +641,34 @@ mod tests {
             assert!(!html.contains("<script>alert('bad')</script>"));
             assert!(!html.contains("untrusted-source-marker"));
         }
+    }
+
+    #[test]
+    fn thumbnails_are_never_large_files() {
+        for (name, size, converts_images, route) in [
+            ("a.jpg", MAX_UNSCALED_THUMBNAIL_SIZE, true, Some("raw")),
+            (
+                "a.jpg",
+                MAX_UNSCALED_THUMBNAIL_SIZE + 1,
+                true,
+                Some("preview"),
+            ),
+            ("a.jpg", MAX_UNSCALED_SIZE, false, Some("raw")),
+            ("a.jpg", MAX_UNSCALED_SIZE + 1, false, None),
+            ("a.svg", 1024, true, Some("raw")),
+            ("a.gif", MAX_UNSCALED_SIZE + 1, true, None),
+            ("a.heic", 1024, true, Some("preview")),
+            ("a.heic", 1024, false, None),
+            ("a.txt", 1024, true, None),
+        ] {
+            let route_found = thumbnail_route(&file(name, size), converts_images);
+            assert_eq!(route_found, route, "{name} {size} {converts_images}");
+        }
+        let directory = crate::models::FileEntry {
+            is_dir: true,
+            ..file("album.png", 0)
+        };
+        assert_eq!(thumbnail_route(&directory, true), None);
     }
 
     fn preview(name: &str, content: &str, csr: bool) -> String {

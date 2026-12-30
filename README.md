@@ -48,7 +48,7 @@ A GiraffePath process runs as a Unix user and serves `/home/<username>` (see [`G
 - [ ] File detail preview pane
 - [ ] Lazy-load file entries via SSE
 - [x] Fuzzy file name search and full-text search in documents
-- [x] Keyboard shortcuts (j/k/h/l vim navigation, Enter to open, Backspace or Esc to go to the parent directory)
+- [x] Keyboard shortcuts (j/k/h/l vim navigation, Enter to open, Backspace or Esc to go to the parent directory; h/j/k/l move like the arrow keys in the grid)
 - [x] Go to the next or previous image in the preview (j/k or the left and right arrows)
 - [x] Remember selected row when navigating back
 - [x] Multi-select with bulk delete and move
@@ -86,6 +86,8 @@ GiraffePath reads its settings from the environment and from a `.env` file in th
 | `GIRAFFEPATH_IMAGOR_URL` | | URL of an imagor server that makes previews of large images, and of HEIC, TIFF and camera raw images. See [Image previews](#image-previews). |
 | `GIRAFFEPATH_INDEX_INTERVAL` | `900` | Seconds between scans for files changed by other programs; `0` disables indexing. See [Search](#search). |
 | `GIRAFFEPATH_MAX_UPLOAD_BYTES` | `1000000000` | Maximum size of browser and WebDAV uploads. |
+| `GIRAFFEPATH_THUMBNAIL_MAX_BYTES` | `1000000000` | Space for the stored thumbnails of each user. The least recently used ones above it are removed once an hour. See [Image previews](#image-previews). |
+| `GIRAFFEPATH_THUMBNAIL_MAX_DAYS` | `30` | Days to keep stored thumbnails that are not used, such as those of changed and deleted images. |
 
 The served directory is `$GIRAFFEPATH_ROOT/<username>`, including symlinks out of it, so GiraffePath can reach anything the Unix user can. ACLs then limit what the browser and each WebDAV credential can do.
 
@@ -110,7 +112,7 @@ An IdP user can sign in when `$GIRAFFEPATH_ROOT/<preferred_username>` is a direc
 
 ### Data directory
 
-`GIRAFFEPATH_DATA_DIR` holds the session files and is created with mode `0700` at startup. It must be private to one instance: never point several instances at the same directory. Each served home also has `~/.config/giraffepath`, holding that user's WebDAV credential hashes (`app_credentials`) and ACLs (`acl/`), and `~/.cache/giraffepath`, holding the search database. None of these directories are ever served. The browser and WebDAV cannot read, list or change anything in them, even through symlinks, and their parent directories cannot be moved, copied or trashed. A downloaded archive of a parent directory leaves them out.
+`GIRAFFEPATH_DATA_DIR` holds the session files and is created with mode `0700` at startup. It must be private to one instance: never point several instances at the same directory. Each served home also has `~/.config/giraffepath`, holding that user's WebDAV credential hashes (`app_credentials`) and ACLs (`acl/`), and `~/.cache/giraffepath`, holding the search database and thumbnails. None of these directories are ever served. The browser and WebDAV cannot read, list or change anything in them, even through symlinks, and their parent directories cannot be moved, copied or trashed. A downloaded archive of a parent directory leaves them out.
 
 ### Running one instance per user
 
@@ -181,7 +183,7 @@ podman run -d --name giraffepath \
 
   | Directory | Content |
   | --- | --- |
-  | `~/.cache/giraffepath` | The [search](#search) index |
+  | `~/.cache/giraffepath` | The [search](#search) index and [thumbnails](#image-previews) |
   | `~/.config/giraffepath` | ACLs and [WebDAV credentials](#webdav-credentials) |
   | `~/.config/gtk-3.0` | Bookmarks, shared with the desktop |
   | `~/.local/share/giraffepath` | Sessions |
@@ -275,11 +277,13 @@ podman run -d --name imagor -p 127.0.0.1:8000:8000 \
 With this example, the setting is `GIRAFFEPATH_IMAGOR_URL=http://127.0.0.1:8000`.
 
 - imagor only accepts uploads in its "unsafe" mode, which has no authentication. Anyone who can connect to it can use it, so keep it on a loopback address or a private container network.
-- GiraffePath sends the content of the image, without its name or the user. Nothing is stored on the server; the browser keeps the preview.
+- GiraffePath sends the content of the image, without its name or the user. The browser keeps the preview, and only thumbnails are stored on the server.
 - Previews are at most 1600 pixels wide or high on phones, 2560 on most other screens, and 4096 on the largest ones and after clicking the image to view it in full size. They are only made of files up to 256 MiB. Downloading always gives the original file.
 - JPEG, PNG and WebP images up to 512 KiB are shown as they are, and so are all GIF and SVG images. The original is also shown if imagor cannot scale it.
 - GiraffePath sends two images at a time, since large photos need much memory. Set `GIRAFFEPATH_IMAGOR_CONCURRENCY` to change that, and start imagor with the same `IMAGOR_PROCESS_CONCURRENCY`.
 - Raw files are developed by imagor, so the colors can differ from the JPEG made by the camera. imagor reads Canon CR2 files in another way than the others, which may give a small preview.
+
+The button next to the copy, move and trash buttons shows files as a grid with thumbnails instead of a list, until you sign out or switch back. Thumbnails are loaded when they are about to be scrolled into view. imagor makes them, and GiraffePath stores them in `~/.cache/giraffepath/thumbnails` of the served home, so each is only made once. Those not used for 30 days are removed, which includes those of changed and deleted images, and so are the least recently used ones above 1 GB. Set `GIRAFFEPATH_THUMBNAIL_MAX_DAYS` and `GIRAFFEPATH_THUMBNAIL_MAX_BYTES` to change that. The directory can be deleted at any time. Without imagor, only images up to 512 KiB have a thumbnail.
 
 Without the setting, images are never scaled, HEIC and TIFF images are only shown in Safari, and raw files can only be downloaded.
 

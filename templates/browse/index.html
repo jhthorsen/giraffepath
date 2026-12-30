@@ -11,6 +11,10 @@
 {% endmacro %}
 
 {% block nav_items %}
+<li><a class="browser-search-link browser-action-view" data-history="none"
+    href="/{{ username | urlencode }}/browse/{{ rel_dir | urlencode }}?view={% if grid %}list{% else %}grid{% endif %}"
+    title="{% if grid %}Show as list{% else %}Show as grid{% endif %}"><span class="icon"
+      aria-hidden="true">{% if grid %}&#xf03a;{% else %}&#xf00a;{% endif %}</span></a></li>
 <li>{{ browser_action_button("copy", "c") }}</li>
 <li>{{ browser_action_button("move", "m") }}</li>
 <li>
@@ -68,9 +72,9 @@
     data-keep-scroll="/{{ username | urlencode }}/browse/{{ rel_dir | urlencode }}"
     data-upload-url="/{{ username | urlencode }}/upload{% if !rel_dir.is_empty() %}/{{ rel_dir | urlencode }}{% endif %}"
     data-upload-csrf="{{ upload_csrf }}" data-upload-target="{{ rel_dir }}" on:load="onBrowserUploadLoad(el, ctx)">
-    <table class="browser-page-files" on:load="onBrowserLoad(ctx)"
-      data-kbd="ArrowDown,j:browserFocusNext; ArrowUp,k:browserFocusPrevious; l:browserOpen; x:browserToggleSelection; r:browserRename; b:browserToggleBookmark; a:browserSelectAll; shift+a:browserClearSelection"
-      data-kbd-go-back="h,Backspace,Escape">
+    <table class="browser-page-files{% if grid %} is-grid{% endif %}" on:load="onBrowserLoad(ctx)"
+      data-kbd="{% if grid %}ArrowDown,j:browserFocusBelow; ArrowUp,k:browserFocusAbove; ArrowRight,l:browserFocusNext; ArrowLeft,h:browserFocusPrevious{% else %}ArrowDown,j:browserFocusNext; ArrowUp,k:browserFocusPrevious; l:browserOpen{% endif %}; x:browserToggleSelection; r:browserRename; b:browserToggleBookmark; a:browserSelectAll; shift+a:browserClearSelection"
+      data-kbd-go-back="{% if !grid %}h,{% endif %}Backspace,Escape">
       <caption class="offscreen">Files in {{ rel_dir }}</caption>
       <thead>
         <tr>
@@ -112,7 +116,16 @@
             <a href="/{{ username | urlencode }}/{% if file.is_dir %}browse{% else %}blob{% endif %}/{{ file.rel_path | urlencode }}"
               class="action-{% if file.is_dir %}browse{% else %}blob{% endif %}" {% if
               file.is_dir %}data-upload-target="{{ file.rel_path }}" {% endif %}>
+              {% if grid %}<span class="thumbnail">{% endif %}
               {{ macros::file_icon(file.is_dir, file.extension().unwrap_or_default().to_ascii_lowercase(), file.rel_path) }}
+              {% if grid %}
+              {% if let Some(route) = self.thumbnail_route(file) %}
+              {# Stops loading when leaving the page, so that the next page does not have to wait. #}
+              <img data-src="/{{ username | urlencode }}/{{ route }}/{{ file.rel_path | urlencode }}{% if *route == "preview" %}?size={{ self.thumbnail_size() }}{% endif %}"
+                alt="" on:load on:error="el.hidden = true" on:destroy="el.removeAttribute('src')">
+              {% endif %}
+              </span>
+              {% endif %}
               {{ file.name }}
               <small class="file-meta small-screen-only">{% if !file.is_dir %}{{ file.size_human() }} · {% endif %}<time datetime="{{ file.mtime_iso() }}" on:load>{{ file.mtime_human() }}</time>{% if read_only %} · Read-only{% endif %}</small></a>
           </td>
@@ -294,10 +307,121 @@
     }
   }
 
+  /* The same table, with a tile for each row. */
+  #upload_area .is-grid {
+    display: block;
+
+    thead,
+    tbody tr,
+    td {
+      display: block;
+    }
+
+    thead tr {
+      display: flex;
+    }
+
+    thead th:not(.action-select),
+    .size,
+    .time {
+      display: none;
+    }
+
+    tbody {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(min(10rem, 40%), 1fr));
+      gap: 0.75rem;
+      padding-block: 0.25rem 0.75rem;
+    }
+
+    tbody tr {
+      position: relative;
+      min-width: 0;
+      border-radius: var(--pico-border-radius);
+
+      &:not([data-rel-path]) {
+        grid-column: 1 / -1;
+      }
+
+      /* Thumbnails cover the background color. */
+      &:has(.action-select input:checked, .name a:focus) {
+        outline: 2px solid var(--pico-primary);
+        outline-offset: 1px;
+      }
+    }
+
+    td {
+      width: auto;
+      padding: 0;
+      border: 0;
+      background: none;
+    }
+
+    /* On top of the thumbnail, so they need a background. */
+    tbody :is(.action-select, .action-menu) {
+      position: absolute;
+      z-index: 1;
+      top: 0.35rem;
+      display: grid;
+      place-items: center;
+      min-width: 1.75rem;
+      min-height: 1.75rem;
+      border-radius: var(--pico-border-radius);
+      background: color-mix(in srgb, var(--pico-background-color) 80%, transparent);
+
+      input,
+      button {
+        margin: 0;
+      }
+    }
+
+    tbody .action-select {
+      left: 0.35rem;
+    }
+
+    .action-menu {
+      right: 0.35rem;
+    }
+
+    .name a {
+      min-width: 0;
+      max-width: none;
+      padding: 0 0 0.35rem;
+      text-align: center;
+    }
+
+    .thumbnail {
+      position: relative;
+      display: grid;
+      place-items: center;
+      aspect-ratio: 1;
+      margin-bottom: 0.35rem;
+      overflow: hidden;
+      border-radius: var(--pico-border-radius);
+      background: color-mix(in srgb, var(--pico-muted-color) 10%, transparent);
+
+      .icon {
+        width: auto;
+        margin: 0;
+        font-size: 3.5rem;
+      }
+
+      img {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+        /* Covers the icon behind transparent images. */
+        background: var(--page-background);
+      }
+    }
+  }
+
   @media not all and (max-width: 48rem) {
 
     /* This page has fewer columns than the others, so there is more room for names. */
-    #upload_area .name a {
+    #upload_area table:not(.is-grid) .name a {
       max-width: max(12rem, calc(100vw - 34rem));
     }
 
@@ -310,7 +434,7 @@
   @media (max-width: 48rem) {
 
     /* The toolbar for selected files has the same actions. */
-    .browser-shell>nav>ul:has(.browser-action-copy) {
+    .browser-shell>nav>ul>li:has(.browser-action-copy, .browser-action-move, .browser-action-trash) {
       display: none;
     }
 

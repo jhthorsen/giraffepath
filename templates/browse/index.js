@@ -100,6 +100,7 @@ function onBrowserLoad({listen}) {
   // Safari does not focus links when they are clicked.
   listen(window, 'click', storeRow)
   requestAnimationFrame(restorePosition)
+  observeBrowserThumbnails(area)
 }
 
 /**
@@ -177,10 +178,32 @@ function browserClearSelection(_el, evt) {
 }
 
 /**
+ * Keyboard plugin handler for the grid.
+ * @param {Element} el
+ * @param {KeyboardEvent} evt
+ * @param {BrowserContext} ctx
+ * @returns {void}
+ */
+function browserFocusAbove(el, evt, ctx) {
+  browserFocusNext(el, evt, ctx, -browserGridColumns(evt))
+}
+
+/**
+ * Keyboard plugin handler for the grid.
+ * @param {Element} el
+ * @param {KeyboardEvent} evt
+ * @param {BrowserContext} ctx
+ * @returns {void}
+ */
+function browserFocusBelow(el, evt, ctx) {
+  browserFocusNext(el, evt, ctx, browserGridColumns(evt))
+}
+
+/**
  * @param {Element} _el
  * @param {KeyboardEvent} evt
  * @param {BrowserContext} _ctx
- * @param {number} [direction=1] Row traversal direction.
+ * @param {number} [direction=1] Rows to move, which is more than one in a grid.
  * @returns {void}
  */
 function browserFocusNext(_el, evt, _ctx, direction = 1) {
@@ -206,6 +229,16 @@ function browserFocusNext(_el, evt, _ctx, direction = 1) {
  */
 function browserFocusPrevious(el, evt, ctx) {
   browserFocusNext(el, evt, ctx, -1)
+}
+
+/**
+ * @param {KeyboardEvent} evt
+ * @returns {number} Files beside each other in the grid, or 1 to start from the first or last file.
+ */
+function browserGridColumns(evt) {
+  if (!(/** @type {Element} */ (evt.target).closest('tr[data-rel-path]'))) return 1
+  const tops = $('tbody tr[data-rel-path]', (i) => i.offsetTop)
+  return tops.filter((top) => top === tops[0]).length
 }
 
 /**
@@ -307,6 +340,23 @@ function deselectBrowserFiles() {
 function markSelectedFiles(operation, paths) {
   browserSelection.mark(operation, paths)
   deselectBrowserFiles()
+}
+
+/**
+ * Loads the thumbnails in the grid when they are almost visible. Those that are scrolled away before they are loaded
+ * are cancelled, since only a few can be made at the same time.
+ * @param {HTMLElement} area The element that scrolls.
+ * @returns {void}
+ */
+function observeBrowserThumbnails(area) {
+  const observer = new IntersectionObserver((entries) => {
+    for (const {isIntersecting, target} of entries) {
+      const image = /** @type {HTMLImageElement} */ (target)
+      if (isIntersecting && !image.hasAttribute('src')) image.src = image.dataset.src
+      if (!isIntersecting && !image.complete) image.removeAttribute('src')
+    }
+  }, {root: area, rootMargin: '50% 0%'})
+  $('.thumbnail img', (i) => observer.observe(i))
 }
 
 /**

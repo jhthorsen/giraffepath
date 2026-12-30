@@ -11,9 +11,12 @@ use futures_util::stream;
 const MAX_INPUT_SIZE: u64 = 256 * 1024 * 1024;
 const MAX_OUTPUT_SIZE: usize = 64 * 1024 * 1024;
 
+/// Fills a file in the grid on screens with many pixels.
+pub(super) const THUMBNAIL_SIZE: u32 = 400;
+
 /// The largest width and height of a preview, in pixels. There are only a few, so that the browser
 /// can reuse them.
-const SIZES: [u32; 3] = [1600, 2560, 4096];
+const SIZES: [u32; 4] = [THUMBNAIL_SIZE, 1600, 2560, 4096];
 
 #[derive(Deserialize)]
 pub struct PreviewQuery {
@@ -45,7 +48,12 @@ pub async fn get(
         return Ok(response);
     }
 
-    let _permit = imagor.limiter.acquire().await.map_err(|_| {
+    let is_thumbnail = size == THUMBNAIL_SIZE;
+    if is_thumbnail && let Some(webp) = home.read_thumbnail(&file).await {
+        return Ok(webp_response(webp, &file));
+    }
+
+    let permit = imagor.limiter.acquire().await.map_err(|_| {
         err(
             StatusCode::SERVICE_UNAVAILABLE,
             "Image previews are unavailable",
@@ -67,17 +75,13 @@ pub async fn get(
     };
     let url = imagor.convert_url(size);
     let webp = convert(imagor, url, &content_type, file.size, chunks).await?;
+    drop(permit);
 
-    let mut response = webp.into_response();
-    let headers = response.headers_mut();
-    headers.insert(header::CONTENT_TYPE, HeaderValue::from_static("image/webp"));
-    headers.insert(
-        header::X_CONTENT_TYPE_OPTIONS,
-        HeaderValue::from_static("nosniff"),
-    );
-    set_cache_control(headers);
-    insert_etag(headers, &with_preview_etag(file));
-    Ok(response)
+    let file = with_preview_etag(file);
+    if is_thumbnail {
+        home.store_thumbnail(&file, webp.clone()).await;
+    }
+    Ok(webp_response(webp, &file))
 }
 
 fn bad_gateway() -> ErrorTemplate {
@@ -158,12 +162,26 @@ fn set_cache_control(headers: &mut HeaderMap) {
 }
 
 /// Gives the preview another ETag than the file itself. Change the suffix when previews are
-/// made in another way, so that browsers fetch them again.
+/// made in another way, so that browsers fetch them again, and stored thumbnails are not used.
 fn with_preview_etag(mut file: FileEntry) -> FileEntry {
     file.etag = file
         .etag
         .and_then(|etag| Some(format!("{}-preview2\"", etag.strip_suffix('"')?)));
     file
+}
+
+/// Responds with a preview of `file`, which has the ETag of the preview.
+fn webp_response(webp: Vec<u8>, file: &FileEntry) -> Response {
+    let mut response = webp.into_response();
+    let headers = response.headers_mut();
+    headers.insert(header::CONTENT_TYPE, HeaderValue::from_static("image/webp"));
+    headers.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    set_cache_control(headers);
+    insert_etag(headers, file);
+    response
 }
 
 #[cfg(test)]
@@ -347,6 +365,35 @@ mod tests {
         std::fs::write(server.path("a.heic"), "heic").unwrap();
         let error = preview(&server, "a.heic", None).await.unwrap_err();
         assert_eq!(error.status_code(), 404);
+    }
+
+    #[tokio::test]
+    async fn only_thumbnails_are_stored() {
+        let (server, received) = app_with_imagor(200, "image/webp", b"webp".to_vec()).await;
+        let requests = || std::mem::take(&mut *received.lock().unwrap()).len();
+        std::fs::write(server.path("a.png"), "png").unwrap();
+        for (size, expected) in [(1600, 2), (THUMBNAIL_SIZE, 1)] {
+            for _ in 0..2 {
+                let response = preview_of_size(&server, "a.png", None, size).await.unwrap();
+                assert_eq!(response.headers()[header::CONTENT_TYPE], "image/webp");
+                assert!(response.headers().contains_key(header::ETAG));
+                let body = axum::body::to_bytes(response.into_body(), 100).await;
+                assert_eq!(body.unwrap(), "webp");
+            }
+            assert_eq!(requests(), expected, "{size}");
+        }
+
+        std::fs::write(server.path("a.png"), "changed").unwrap();
+        let response = preview_of_size(&server, "a.png", None, THUMBNAIL_SIZE).await;
+        assert_eq!(response.unwrap().status(), 200);
+        assert_eq!(requests(), 1);
+
+        let acl = server
+            .path(crate::models::home::USER_DATA_DIR)
+            .join("acl/base.acl");
+        std::fs::write(&acl, "- /**\n").unwrap();
+        let response = preview_of_size(&server, "a.png", None, THUMBNAIL_SIZE).await;
+        assert!(response.is_err());
     }
 
     #[tokio::test]

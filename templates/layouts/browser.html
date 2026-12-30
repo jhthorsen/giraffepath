@@ -653,13 +653,13 @@
       grid-column: 1 / -1;
     }
 
-    /* The office editor needs the height, so only a close button is kept, next to the breadcrumbs. */
+    /* The office editor needs the height, so only the trash and close buttons are kept, next to the breadcrumbs. */
     .browser-shell:has(.office-preview) {
       grid-template-rows: var(--bar-height) minmax(0, 1fr) env(safe-area-inset-bottom, 0px);
 
       &::after,
       >.menu-toggle,
-      >nav>ul:last-child>li:not(:has(>.browser-action-parent)) {
+      >nav>ul:last-child>li:not(:has(.browser-action-parent, .browser-action-trash)) {
         display: none;
       }
 
@@ -790,7 +790,8 @@
   }
 
   /* Pico disables pointer events on disabled buttons, which would hide the title. */
-  .browser-action-save:disabled {
+  .browser-action-save:disabled,
+  .browser-action-trash[title]:disabled {
     pointer-events: auto;
     cursor: not-allowed;
   }

@@ -24,6 +24,8 @@ struct EditorPage {
     file: crate::models::FileEntry,
     csrf: String,
     editable: bool,
+    /// Whether the file can be moved to the trash.
+    can_trash: bool,
     source: String,
     line_endings: text::LineEndings,
     encoding: text::TextEncoding,
@@ -79,6 +81,8 @@ pub struct Page {
     content: String,
     file: crate::models::FileEntry,
     download: bool,
+    /// Whether the file can be moved to the trash.
+    can_trash: bool,
     /// Paths of the images before and after this one in the file list.
     previous_image: Option<String>,
     next_image: Option<String>,
@@ -115,6 +119,7 @@ impl Page {
             content: String::new(),
             file,
             download: false,
+            can_trash: false,
             previous_image: None,
             next_image: None,
             choose_encoding: false,
@@ -149,6 +154,7 @@ pub async fn get(
     let home = app.homes.open(&username, "web")?;
     let file = home.stat_entry(path).await?;
     let view = view_for(&file, query.preview);
+    let can_trash = home.can_access(path, Access::Write);
     match view {
         View::Directory => {
             let destination = format!(
@@ -168,6 +174,7 @@ pub async fn get(
                 (None, None)
             };
             return render_page(Page {
+                can_trash,
                 previous_image,
                 next_image,
                 download: view == View::Download,
@@ -184,12 +191,14 @@ pub async fn get(
             choose_encoding: file.size <= MAX_BYTES as u64,
             failed_encoding: encoding,
             download: true,
+            can_trash,
             ..Page::new(ctx, username, file)
         });
     };
     if view == View::Markdown {
         return render_page(Page {
             content: document.source,
+            can_trash,
             ..Page::new(ctx, username, file)
         });
     }
@@ -203,6 +212,7 @@ pub async fn get(
         file,
         csrf,
         editable: home.can_access(path, Access::WriteFile),
+        can_trash,
         source: document.source,
         line_endings: document.line_endings,
         encoding: document.encoding,
@@ -370,6 +380,7 @@ mod tests {
                 breadcrumbs: Vec::new(),
                 content: String::new(),
                 download: true,
+                can_trash: true,
                 previous_image: None,
                 next_image: None,
                 choose_encoding,
@@ -403,6 +414,7 @@ mod tests {
             },
             csrf: "token".into(),
             editable: true,
+            can_trash: true,
             source: "</pre><script>unsafe()</script>".into(),
             line_endings: text::LineEndings::Lf,
             encoding: text::TextEncoding::Utf8,
@@ -538,6 +550,7 @@ mod tests {
             breadcrumbs: Vec::new(),
             content: content.into(),
             download: false,
+            can_trash: false,
             previous_image: None,
             next_image: None,
             choose_encoding: false,
@@ -559,6 +572,7 @@ mod tests {
             breadcrumbs: Vec::new(),
             content: String::new(),
             download: false,
+            can_trash: false,
             previous_image: None,
             next_image: None,
             choose_encoding: false,
@@ -573,6 +587,48 @@ mod tests {
         assert_eq!(page.parent_directory(), "Documents/my notes");
         let html = page.render().unwrap();
         assert!(html.contains("href=\"/alice/browse/Documents/my%20notes\""));
+    }
+
+    #[tokio::test]
+    async fn preview_pages_offer_trash_only_for_writable_files() {
+        let server = crate::app_state::TestApp::new();
+        let names = [
+            "a.png", "b.pdf", "c.txt", "d.md", "e.zip", "f.mp3", "g.docx",
+        ];
+        for directory in ["my docs", "locked"] {
+            std::fs::create_dir(server.path(directory)).unwrap();
+            for name in names {
+                std::fs::write(server.path(directory).join(name), "content").unwrap();
+            }
+        }
+        let acl = server.path(crate::models::home::USER_DATA_DIR);
+        std::fs::write(acl.join("acl/base.acl"), "rw /**\nr /locked/**\n").unwrap();
+        for (directory, writable) in [("my docs", true), ("locked", false)] {
+            for name in names {
+                let response = get(
+                    State(server.app.clone()),
+                    Path(("alice".into(), format!("{directory}/{name}"))),
+                    Query(BlobQuery {
+                        encoding: None,
+                        preview: true,
+                    }),
+                    RequestContext {
+                        csr: false,
+                        nonce: "test".into(),
+                    },
+                    server.session().await,
+                    OriginalUri(axum::http::Uri::from_static("/alice/blob/file")),
+                )
+                .await
+                .unwrap();
+                let body = axum::body::to_bytes(response.into_body(), 1 << 20).await;
+                let html = String::from_utf8(body.unwrap().to_vec()).unwrap();
+                let action = format!("/alice/actions/trash/{}", urlencoding::encode(directory));
+                assert!(html.contains(&action), "{directory}/{name}");
+                let label = format!("\"Move {name} to the trash\"");
+                assert_eq!(html.contains(&label), writable, "{directory}/{name}");
+            }
+        }
     }
 
     #[test]

@@ -35,6 +35,7 @@
     href="/{{ username | urlencode }}/blob/{{ file.rel_path | urlencode }}?preview=true"
     aria-label="Preview {{ file.name }}" title="Preview"><span class="icon" aria-hidden="true">&#xf06e;</span></a></li>
 {% endif %}
+{% include "partials/trash_file.html" %}
 <li><a href="/{{ username | urlencode }}/raw/{{ file.rel_path | urlencode }}?dl=true" download
     aria-label="Download {{ file.name }}" title="Download"><span class="icon" aria-hidden="true">&#xf019;</span></a>
 </li>

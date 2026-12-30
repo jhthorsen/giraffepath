@@ -1,0 +1,13 @@
+<li>
+  {# The response is the file list. If it fails, this page stays open, so the URL is changed only when it succeeds. #}
+  <form action="/{{ username | urlencode }}/actions/trash/{{ self.parent_directory() | urlencode }}" method="post"
+    data-history="none" data-confirm='Are you sure you want to move "{{ file.name }}" to the trash?'
+    data-confirm-skip="shift" on:load
+    on:fetch="if (evt.detail.response?.ok) history.replaceState({}, null, $('a.browser-action-parent').href)">
+    <input type="hidden" name="id[]" value="{{ file.rel_path }}">
+    <button type="submit" class="browser-action-trash"
+      {% if can_trash %}aria-label="Move {{ file.name }} to the trash" title="Move to trash"
+      {% else %}disabled aria-label="Cannot move {{ file.name }} to the trash: the file is read-only" title="This file is read-only"
+      {% endif %}><span class="icon" aria-hidden="true">&#xf014;</span></button>
+  </form>
+</li>

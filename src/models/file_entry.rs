@@ -207,6 +207,13 @@ impl FileSummary {
     }
 }
 
+/// Puts the entries of a directory in the order they are shown, without the hidden ones.
+pub fn sort_for_listing(mut files: Vec<FileEntry>) -> Vec<FileEntry> {
+    files.retain(|file| !file.is_hidden());
+    files.sort_by(|a, b| (b.is_dir, a.name.to_lowercase()).cmp(&(a.is_dir, b.name.to_lowercase())));
+    files
+}
+
 fn calculate_rel_path(home: &Path, path: &Path) -> Option<String> {
     let home = home.to_str()?.trim_end_matches('/');
     let rel_path = path.to_str()?;
@@ -312,6 +319,24 @@ mod tests {
                 "{name}"
             );
         }
+    }
+
+    #[test]
+    fn sorts_directories_first_and_leaves_out_hidden_entries() {
+        let entry = |name: &str, is_dir| FileEntry {
+            name: name.into(),
+            is_dir,
+            ..Default::default()
+        };
+        let files = vec![
+            entry("b", false),
+            entry(".hidden", false),
+            entry("C", false),
+            entry("a", false),
+            entry("z", true),
+        ];
+        let names = sort_for_listing(files).into_iter().map(|file| file.name);
+        assert_eq!(names.collect::<Vec<_>>(), ["z", "a", "b", "C"]);
     }
 
     #[test]

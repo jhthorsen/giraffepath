@@ -41,13 +41,8 @@ pub async fn browse(
     let home = app.homes.open(&username, "web")?;
     let bookmarks = home.read_bookmarks().await.unwrap_or_default();
     let bookmarked_paths = bookmarks;
-    let mut files = home.read_dir(&PathBuf::from(&rel_dir)).await?;
-    files.sort_by(|a, b| (b.is_dir, a.name.to_lowercase()).cmp(&(a.is_dir, b.name.to_lowercase())));
-
-    let files: Vec<_> = files
-        .into_iter()
-        .filter(|f| !f.name.starts_with('.'))
-        .collect();
+    let files = home.read_dir(&PathBuf::from(&rel_dir)).await?;
+    let files = crate::models::file_entry::sort_for_listing(files);
     let read_only_paths = files
         .iter()
         .filter(|file| !home.can_access(FsPath::new(&file.rel_path), Access::Write))

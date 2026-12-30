@@ -47,7 +47,8 @@ A GiraffePath process runs as a Unix user and serves `/home/<username>` (see [`G
 - [ ] File detail preview pane
 - [ ] Lazy-load file entries via SSE
 - [x] Fuzzy file name search and full-text search in documents
-- [x] Keyboard shortcuts (j/k/h/l vim navigation, Esc to go to the parent directory)
+- [x] Keyboard shortcuts (j/k/h/l vim navigation, Enter to open, Backspace or Esc to go to the parent directory)
+- [x] Go to the next or previous image in the preview (j/k or the left and right arrows)
 - [x] Remember selected row when navigating back
 - [x] Multi-select with bulk delete and move
 - [x] Bookmarks (GTK/Freedesktop `~/.config/gtk-3.0/bookmarks`)

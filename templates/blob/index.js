@@ -1,4 +1,18 @@
 /**
+ * Keyboard plugin handler: opens the next image, unless the keys are needed for scrolling the full size image.
+ * @param {Element} _el
+ * @param {KeyboardEvent} evt
+ * @returns {void}
+ */
+function handleBlobNextImage(_el, evt) {
+  /** @type {HTMLAnchorElement|null} */
+  const link = $('a.blob-image-next')
+  if (!link || evt.defaultPrevented || $('main.blob-page .media-wrapper input:checked')) return
+  evt.preventDefault()
+  link.click()
+}
+
+/**
  * Keyboard plugin handler for Escape: closes the full size image, or else the page.
  * @param {Element} _el
  * @param {KeyboardEvent} evt
@@ -12,6 +26,34 @@ function handleBlobPageEscape(_el, evt) {
   if (!zoom?.checked) return onParentDirectoryKey(_el, evt)
   evt.preventDefault()
   zoom.checked = false
+}
+
+/**
+ * Keyboard plugin handler: opens the previous image, unless the keys are needed for scrolling the full size image.
+ * @param {Element} _el
+ * @param {KeyboardEvent} evt
+ * @returns {void}
+ */
+function handleBlobPreviousImage(_el, evt) {
+  /** @type {HTMLAnchorElement|null} */
+  const link = $('a.blob-image-previous')
+  if (!link || evt.defaultPrevented || $('main.blob-page .media-wrapper input:checked')) return
+  evt.preventDefault()
+  link.click()
+}
+
+/**
+ * Makes the file list return to this image, instead of the one that was opened from there.
+ * @param {HTMLElement} el
+ * @returns {void}
+ */
+function rememberBlobPosition(el) {
+  const path = el.dataset.relPath
+  const directory = $('a.browser-action-parent')?.getAttribute('href')
+  if (!path || !directory) return
+  const key = `giraffepath:browserPosition:${directory}`
+  const position = JSON.parse(sessionStorage.getItem(key) || 'null') || {index: -1}
+  sessionStorage.setItem(key, JSON.stringify({...position, path}))
 }
 
 /**

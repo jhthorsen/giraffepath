@@ -69,8 +69,8 @@
     data-upload-url="/{{ username | urlencode }}/upload{% if !rel_dir.is_empty() %}/{{ rel_dir | urlencode }}{% endif %}"
     data-upload-csrf="{{ upload_csrf }}" data-upload-target="{{ rel_dir }}" on:load="onBrowserUploadLoad(el, ctx)">
     <table class="browser-page-files" on:load="onBrowserLoad(ctx)"
-      data-kbd="ArrowDown,j:browserFocusNext; ArrowUp,k:browserFocusPrevious; ArrowRight,l:browserOpen; x:browserToggleSelection; r:browserRename; b:browserToggleBookmark; a:browserSelectAll; shift+a:browserClearSelection"
-      data-kbd-go-back="ArrowLeft,h,Escape">
+      data-kbd="ArrowDown,j:browserFocusNext; ArrowUp,k:browserFocusPrevious; l:browserOpen; x:browserToggleSelection; r:browserRename; b:browserToggleBookmark; a:browserSelectAll; shift+a:browserClearSelection"
+      data-kbd-go-back="h,Backspace,Escape">
       <caption class="offscreen">Files in {{ rel_dir }}</caption>
       <thead>
         <tr>

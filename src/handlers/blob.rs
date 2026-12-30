@@ -79,6 +79,9 @@ pub struct Page {
     content: String,
     file: crate::models::FileEntry,
     download: bool,
+    /// Paths of the images before and after this one in the file list.
+    previous_image: Option<String>,
+    next_image: Option<String>,
     /// Offers a choice of encodings, for a text file that could not be decoded.
     choose_encoding: bool,
     /// The requested encoding, if it did not fit the file.
@@ -102,6 +105,21 @@ impl Page {
             .add_tag_attributes("input", &["type", "checked", "disabled"])
             .clean(&html)
             .to_string()
+    }
+
+    fn new(ctx: RequestContext, username: String, file: crate::models::FileEntry) -> Self {
+        Self {
+            ctx,
+            username,
+            breadcrumbs: super::Breadcrumb::make_breadcrumbs(&file.rel_path),
+            content: String::new(),
+            file,
+            download: false,
+            previous_image: None,
+            next_image: None,
+            choose_encoding: false,
+            failed_encoding: None,
+        }
     }
 
     fn parent_directory(&self) -> &str {
@@ -140,8 +158,22 @@ pub async fn get(
             );
             return Ok(Redirect::to(&destination).into_response());
         }
-        View::Download => return blob_page(ctx, username, file, String::new(), true),
-        View::Media | View::Office => return blob_page(ctx, username, file, String::new(), false),
+        View::Download | View::Media | View::Office => {
+            let (previous_image, next_image) = if is_image(&file) {
+                let directory = path.parent().unwrap_or(FilePath::new(""));
+                // The image can still be shown when its directory cannot be listed.
+                let files = home.read_dir(directory).await.unwrap_or_default();
+                image_neighbors(files, &file.rel_path)
+            } else {
+                (None, None)
+            };
+            return render_page(Page {
+                previous_image,
+                next_image,
+                download: view == View::Download,
+                ..Page::new(ctx, username, file)
+            });
+        }
         View::Markdown | View::Text => {}
     }
 
@@ -149,18 +181,17 @@ pub async fn get(
     let (file, document, encoding_warning) = read_text(&home, path, encoding).await?;
     let Some(document) = document else {
         return render_page(Page {
-            ctx,
-            username,
-            breadcrumbs: super::Breadcrumb::make_breadcrumbs(&rel_path),
-            content: String::new(),
             choose_encoding: file.size <= MAX_BYTES as u64,
             failed_encoding: encoding,
-            file,
             download: true,
+            ..Page::new(ctx, username, file)
         });
     };
     if view == View::Markdown {
-        return blob_page(ctx, username, file, document.source, false);
+        return render_page(Page {
+            content: document.source,
+            ..Page::new(ctx, username, file)
+        });
     }
 
     let csrf =
@@ -204,23 +235,22 @@ pub async fn save(
     }
 }
 
-fn blob_page(
-    ctx: RequestContext,
-    username: String,
-    file: crate::models::FileEntry,
-    content: String,
-    download: bool,
-) -> HttpResult {
-    render_page(Page {
-        ctx,
-        username,
-        breadcrumbs: super::Breadcrumb::make_breadcrumbs(&file.rel_path),
-        content,
-        file,
-        download,
-        choose_encoding: false,
-        failed_encoding: None,
-    })
+/// Finds the paths of the images before and after `rel_path`, in the order of the file list.
+fn image_neighbors(
+    files: Vec<crate::models::FileEntry>,
+    rel_path: &str,
+) -> (Option<String>, Option<String>) {
+    let mut images = crate::models::file_entry::sort_for_listing(files);
+    images.retain(|file| !file.is_dir && is_image(file));
+    let Some(index) = images.iter().position(|file| file.rel_path == rel_path) else {
+        return (None, None);
+    };
+    let path = |index: usize| images.get(index).map(|file| file.rel_path.clone());
+    (index.checked_sub(1).and_then(path), path(index + 1))
+}
+
+fn is_image(file: &crate::models::FileEntry) -> bool {
+    file.guess_mime().type_() == "image"
 }
 
 /// Reads a whole text file, or returns no document if it is too large or cannot be decoded.
@@ -340,6 +370,8 @@ mod tests {
                 breadcrumbs: Vec::new(),
                 content: String::new(),
                 download: true,
+                previous_image: None,
+                next_image: None,
                 choose_encoding,
                 failed_encoding,
                 file: file("data.csv", 10),
@@ -427,6 +459,65 @@ mod tests {
     }
 
     #[test]
+    fn image_neighbors_follow_the_file_list() {
+        let files = || {
+            let mut files: Vec<_> = ["c.png", "B.jpg", "a.png", "b.mov", ".b.png", "b.txt"]
+                .map(|name| file(name, 10))
+                .into();
+            files.push(crate::models::FileEntry {
+                is_dir: true,
+                ..file("album.png", 0)
+            });
+            files
+        };
+        let neighbors = |rel_path| {
+            let (previous, next) = image_neighbors(files(), rel_path);
+            (previous.unwrap_or_default(), next.unwrap_or_default())
+        };
+        let expect = |previous: &str, next: &str| (previous.to_string(), next.to_string());
+        assert_eq!(neighbors("a.png"), expect("", "B.jpg"));
+        assert_eq!(neighbors("B.jpg"), expect("a.png", "c.png"));
+        assert_eq!(neighbors("c.png"), expect("B.jpg", ""));
+        assert_eq!(neighbors("missing.png"), expect("", ""));
+        assert_eq!(
+            image_neighbors(vec![file("a.png", 10)], "a.png"),
+            (None, None)
+        );
+    }
+
+    #[tokio::test]
+    async fn image_page_links_to_allowed_neighbors() {
+        let server = crate::app_state::TestApp::new();
+        std::fs::create_dir(server.path("my album")).unwrap();
+        for name in ["a #1?.png", "b.png", "c.png", "d.png"] {
+            std::fs::write(server.path("my album").join(name), "image").unwrap();
+        }
+        let acl = server.path(crate::models::home::USER_DATA_DIR);
+        std::fs::write(acl.join("acl/base.acl"), "rw /**\n- /my album/c.png\n").unwrap();
+        let response = get(
+            State(server.app.clone()),
+            Path(("alice".into(), "my album/b.png".into())),
+            Query(BlobQuery {
+                encoding: None,
+                preview: false,
+            }),
+            RequestContext {
+                csr: false,
+                nonce: "test".into(),
+            },
+            server.session().await,
+            OriginalUri(axum::http::Uri::from_static("/alice/blob/b.png")),
+        )
+        .await
+        .unwrap();
+        let body = axum::body::to_bytes(response.into_body(), 1 << 20).await;
+        let html = String::from_utf8(body.unwrap().to_vec()).unwrap();
+        assert!(html.contains("/alice/blob/my%20album/a%20%231%3F.png"));
+        assert!(html.contains("/alice/blob/my%20album/d.png"));
+        assert!(!html.contains("c.png"));
+    }
+
+    #[test]
     fn office_preview_escapes_document_names_and_does_not_render_binary_source() {
         let name = "</script><script>alert('bad')</script>.odt";
         for csr in [false, true] {
@@ -447,6 +538,8 @@ mod tests {
             breadcrumbs: Vec::new(),
             content: content.into(),
             download: false,
+            previous_image: None,
+            next_image: None,
             choose_encoding: false,
             failed_encoding: None,
             file: file(name, content.len() as u64),
@@ -466,6 +559,8 @@ mod tests {
             breadcrumbs: Vec::new(),
             content: String::new(),
             download: false,
+            previous_image: None,
+            next_image: None,
             choose_encoding: false,
             failed_encoding: None,
             file: crate::models::FileEntry {

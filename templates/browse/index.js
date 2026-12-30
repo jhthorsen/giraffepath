@@ -4,6 +4,7 @@
  * The last used file, saved in session storage for each directory.
  * @typedef {object} BrowserPosition
  * @property {number} index Row number.
+ * @property {string} [path] Image shown last in the preview, used instead of the row number.
  */
 /**
  * File paths saved in session storage for a later copy or move.
@@ -78,7 +79,9 @@ function onBrowserLoad({listen}) {
   const restorePosition = () => {
     /** @type {BrowserPosition|null} */
     const position = JSON.parse(sessionStorage.getItem(key) || 'null')
-    const row = position && $('tbody tr[data-rel-path]', (i) => i)[position.index]
+    if (!position) return
+    const rows = $('tbody tr[data-rel-path]', (i) => i)
+    const row = rows.find((i) => i.dataset.relPath === position.path) ?? rows[position.index]
     if (!row) return
     $(row, 'td.name a')?.focus({preventScroll: true})
     row.scrollIntoView({block: 'nearest'})

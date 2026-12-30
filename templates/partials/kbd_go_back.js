@@ -13,6 +13,8 @@
       const target = /** @type {Element} */ (evt.target)
       if (target.matches?.('input[type="checkbox"], input[type="radio"]')) return
       if (target.matches?.('button, audio, video, input, select, textarea') && !target.closest('.media-wrapper label')) return
+      // Such as Cmd+Backspace, which moves files to the trash
+      if (evt.ctrlKey || evt.altKey || evt.shiftKey || evt.metaKey) return
       const key = evt.key.toLowerCase() === ' ' ? 'space' : evt.key.toLowerCase()
       if (!keys.has(key) || evt.repeat || evt.defaultPrevented || evt.isComposing) return
       // The browser closes an open menu or dialog on Escape

@@ -110,7 +110,7 @@
             </form>
             {% endif %}
             <a href="/{{ username | urlencode }}/{% if file.is_dir %}browse{% else %}blob{% endif %}/{{ file.rel_path | urlencode }}"
-              class="action-{% if file.is_dir %}browse{% else %}blob{% endif %}" title="{{ file.name }}" {% if
+              class="action-{% if file.is_dir %}browse{% else %}blob{% endif %}" {% if
               file.is_dir %}data-upload-target="{{ file.rel_path }}" {% endif %}>
               {{ macros::file_icon(file.is_dir, file.extension().unwrap_or_default().to_ascii_lowercase(), file.rel_path) }}
               {{ file.name }}

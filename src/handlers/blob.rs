@@ -530,6 +530,18 @@ mod tests {
     }
 
     #[test]
+    fn media_urls_escape_special_characters() {
+        for name in ["a #1?.mov", "a #1?.mp3", "a #1?.png", "a #1?.pdf"] {
+            let html = preview(name, "", false);
+            let extension = name.rsplit_once('.').unwrap().1;
+            assert!(
+                html.contains(&format!("src=\"/alice/raw/a%20%231%3F.{extension}\"")),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
     fn office_preview_escapes_document_names_and_does_not_render_binary_source() {
         let name = "</script><script>alert('bad')</script>.odt";
         for csr in [false, true] {

@@ -29,51 +29,13 @@
 
   {% set mime = file.guess_mime() %}
   {% if download %}
-  <section class="download-preview" aria-label="File download">
-    <span class="icon" aria-hidden="true">&#xf019;</span>
-    <h2>{{ file.name }}</h2>
-    <p>This file can’t be previewed here. Download it to view or edit it on your device.</p>
-    <dl>
-      <div>
-        <dt>Size</dt>
-        <dd>{{ file.size_human() }}</dd>
-      </div>
-      <div>
-        <dt>Type</dt>
-        <dd>{{ mime }}</dd>
-      </div>
-      {% if file.mtime.is_some() %}<div>
-        <dt>Modified</dt>
-        <dd><time datetime="{{ file.mtime_iso() }}" on:load>{{ file.mtime_human() }}</time></dd>
-      </div>{% endif %}
-    </dl>
-    <a role="button" href="/{{ username | urlencode }}/raw/{{ file.rel_path | urlencode }}?dl=true" download>
-      Download {{ file.name }}
-    </a>
-    {% if choose_encoding %}
-    <form class="download-encoding" method="get"
-      action="/{{ username | urlencode }}/blob/{{ file.rel_path | urlencode }}">
-      {% if let Some(encoding) = failed_encoding %}
-      <p role="status">This file could not be read as {{ encoding.name() }}.</p>
-      {% endif %}
-      <label for="blob_encoding">If this is a text file, open it with another encoding</label>
-      <fieldset role="group">
-        <select id="blob_encoding" name="encoding">
-          {% for option in TextEncoding::ALL %}
-          <option value="{{ option.label() }}" {% if failed_encoding.as_ref() == Some(option) %}selected{% endif %}>{{ option.name() }}</option>
-          {% endfor %}
-        </select>
-        <button type="submit">Open</button>
-      </fieldset>
-    </form>
-    {% endif %}
-  </section>
+  {% include "blob/download.html" %}
   {% else if file.is_markdown() %}
   <section class="markdown-preview" aria-label="Markdown preview">{{ self.markdown_html() | safe }}</section>
   {% else if mime.type_() == "image" %}
   <label class="media-wrapper">
     <input type="checkbox" class="offscreen" title="Click to view full size" data-title-keep>
-    <img src="/{{ username }}/raw/{{ file.rel_path }}" alt="Picture of {{ file.name }}">
+    <img src="/{{ username | urlencode }}/raw/{{ file.rel_path | urlencode }}" alt="Picture of {{ file.name }}">
   </label>
   {% if let Some(path) = previous_image %}
   <a class="blob-image-link blob-image-previous" href="/{{ username | urlencode }}/blob/{{ path | urlencode }}"
@@ -89,19 +51,21 @@
     <audio controls preload="none" on:load on:play="el.dataset.audioVizId = visualizeBlobAudio(el)"
       on:pause="clearInterval(parseInt(el.dataset.audioVizId))"
       on:ended="clearInterval(parseInt(el.dataset.audioVizId))">
-      <source src="/{{ username }}/raw/{{ file.rel_path }}" type="{{ mime }}">
+      <source src="/{{ username | urlencode }}/raw/{{ file.rel_path | urlencode }}" type="{{ mime }}">
       Your browser does not support the audio element.
     </audio>
   </div>
   {% else if mime.type_() == "video" %}
   <div class="media-wrapper">
-    <video controls preload="metadata">
-      <source src="/{{ username }}/raw/{{ file.rel_path }}" type="{{ mime }}">
+    {# Without a type, since Chrome refuses video/quicktime without trying to play the file. #}
+    <video controls preload="metadata" src="/{{ username | urlencode }}/raw/{{ file.rel_path | urlencode }}"
+      on:load="onBlobMediaLoad(el)" on:error="onBlobMediaError(el)">
       Your browser does not support the video tag.
     </video>
   </div>
+  {% include "blob/download.html" %}
   {% else if mime.subtype() == "pdf" %}
-  <embed src="/{{ username }}/raw/{{ file.rel_path }}" type="application/pdf" width="100%" height="600px" />
+  <embed src="/{{ username | urlencode }}/raw/{{ file.rel_path | urlencode }}" type="application/pdf" width="100%" height="600px" />
   <section class="pdf-open" aria-label="Open PDF">
     <h2>{{ file.name }}</h2>
     <a role="button" href="/{{ username | urlencode }}/raw/{{ file.rel_path | urlencode }}" target="_blank"
@@ -239,6 +203,10 @@
       flex-direction: column;
       align-items: center;
       justify-content: center;
+
+      &[hidden] {
+        display: none;
+      }
     }
 
     label.media-wrapper {

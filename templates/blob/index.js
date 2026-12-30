@@ -1,4 +1,28 @@
 /**
+ * Offers to download a file that the browser cannot show.
+ * @param {HTMLElement} el Media element that failed.
+ * @returns {void}
+ */
+function onBlobMediaError(el) {
+  /** @type {HTMLElement|null} */
+  const wrapper = el.closest('.media-wrapper')
+  /** @type {HTMLElement|null} */
+  const download = $('main.blob-page .download-preview')
+  if (!wrapper || !download) return
+  wrapper.hidden = true
+  download.hidden = false
+}
+
+/**
+ * Handles media that failed before its error handler was added.
+ * @param {HTMLMediaElement} el
+ * @returns {void}
+ */
+function onBlobMediaLoad(el) {
+  if (el.error) onBlobMediaError(el)
+}
+
+/**
  * Keyboard plugin handler: opens the next image, unless the keys are needed for scrolling the full size image.
  * @param {Element} _el
  * @param {KeyboardEvent} evt

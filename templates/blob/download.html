@@ -1,0 +1,40 @@
+{# Shown instead of a preview. Hidden beside media, until the browser fails to show it. #}
+<section class="download-preview" aria-label="File download"{% if !download %} hidden{% endif %}>
+  <span class="icon" aria-hidden="true">&#xf019;</span>
+  <h2>{{ file.name }}</h2>
+  <p>This file can’t be previewed here. Download it to view or edit it on your device.</p>
+  <dl>
+    <div>
+      <dt>Size</dt>
+      <dd>{{ file.size_human() }}</dd>
+    </div>
+    <div>
+      <dt>Type</dt>
+      <dd>{{ mime }}</dd>
+    </div>
+    {% if file.mtime.is_some() %}<div>
+      <dt>Modified</dt>
+      <dd><time datetime="{{ file.mtime_iso() }}" on:load>{{ file.mtime_human() }}</time></dd>
+    </div>{% endif %}
+  </dl>
+  <a role="button" href="/{{ username | urlencode }}/raw/{{ file.rel_path | urlencode }}?dl=true" download>
+    Download {{ file.name }}
+  </a>
+  {% if choose_encoding %}
+  <form class="download-encoding" method="get"
+    action="/{{ username | urlencode }}/blob/{{ file.rel_path | urlencode }}">
+    {% if let Some(encoding) = failed_encoding %}
+    <p role="status">This file could not be read as {{ encoding.name() }}.</p>
+    {% endif %}
+    <label for="blob_encoding">If this is a text file, open it with another encoding</label>
+    <fieldset role="group">
+      <select id="blob_encoding" name="encoding">
+        {% for option in TextEncoding::ALL %}
+        <option value="{{ option.label() }}" {% if failed_encoding.as_ref() == Some(option) %}selected{% endif %}>{{ option.name() }}</option>
+        {% endfor %}
+      </select>
+      <button type="submit">Open</button>
+    </fieldset>
+  </form>
+  {% endif %}
+</section>

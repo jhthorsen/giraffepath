@@ -1,6 +1,11 @@
 /** @typedef {import('../../static/batsignal.types.js').BatsignalContext} BrowserContext */
 /** @typedef {'copy'|'move'} BrowserOperation */
 /**
+ * The last used file, saved in session storage for each directory.
+ * @typedef {object} BrowserPosition
+ * @property {number} index Row number.
+ */
+/**
  * File paths saved in session storage for a later copy or move.
  * @typedef {object} BrowserSelection
  * @property {BrowserOperation} operation
@@ -65,26 +70,32 @@ function onBrowserLoad({listen}) {
   $(`table input[type=checkbox]`, (i) => i.checked = false)
   renderBrowserForms()
 
+  const area = /** @type {HTMLElement} */ ($('#upload_area'))
+  // Not location, which can be encoded differently for the same directory and changes before this page is replaced.
+  const key = `giraffepath:browserPosition:${area.dataset.browseUrl}`
+
   /** @returns {void} */
   const restorePosition = () => {
-    const stored = sessionStorage.getItem(`giraffepath:browserPosition:${location.pathname}`)
-    if (stored === null) return
-    const index = Number(stored)
-    if (!Number.isInteger(index) || index < 0) return
-    const row = $('tbody tr[data-rel-path]', (i) => i)[index]
+    /** @type {BrowserPosition|null} */
+    const position = JSON.parse(sessionStorage.getItem(key) || 'null')
+    const row = position && $('tbody tr[data-rel-path]', (i) => i)[position.index]
     if (!row) return
-    const link = $(row, 'td.name a')
-    link?.focus({preventScroll: true})
+    $(row, 'td.name a')?.focus({preventScroll: true})
     row.scrollIntoView({block: 'nearest'})
   }
 
-  listen(window, 'pageshow', restorePosition)
-  listen(window, 'focusin', (evt) => {
+  /** @param {Event} evt */
+  const storeRow = (evt) => {
     const row = /** @type {Element} */ (evt.target).closest?.('tr[data-rel-path]')
     if (!row) return
-    const rows = $('tbody tr[data-rel-path]', (i) => i)
-    sessionStorage.setItem(`giraffepath:browserPosition:${location.pathname}`, rows.indexOf(row))
-  })
+    const index = $('tbody tr[data-rel-path]', (i) => i).indexOf(row)
+    sessionStorage.setItem(key, JSON.stringify({index}))
+  }
+
+  listen(window, 'pageshow', restorePosition)
+  listen(window, 'focusin', storeRow)
+  // Safari does not focus links when they are clicked.
+  listen(window, 'click', storeRow)
   requestAnimationFrame(restorePosition)
 }
 

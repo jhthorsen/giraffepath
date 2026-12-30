@@ -439,6 +439,16 @@
       background-color: color-mix(in srgb, var(--pico-primary) 8%, transparent);
     }
 
+    /* Not :focus-visible, which browsers may not match when the focus is restored after a mouse click. */
+    tbody tr:has(.name a:focus) {
+      background-color: color-mix(in srgb, var(--pico-primary) 20%, transparent);
+
+      /* The row is highlighted instead. Search results also link to the directory, which keeps its outline. */
+      .name a:not(.directory) {
+        box-shadow: none;
+      }
+    }
+
     th {
       padding: calc(var(--pico-spacing) / 2);
     }

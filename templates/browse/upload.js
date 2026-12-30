@@ -221,7 +221,7 @@ function refreshAfterUpload(el, changed) {
 }
 
 /**
- * Loads the listing again, keeping the checked files and the scroll position.
+ * Loads the listing again, keeping the checked files. The keep-scroll plugin keeps the scroll position.
  * @param {HTMLElement} el
  * @param {BrowserContext} ctx
  * @returns {Promise<void>}
@@ -230,11 +230,9 @@ async function refreshBrowserListing(el, ctx) {
   const url = el.dataset.browseUrl ?? ''
   /** @type {string[]} */
   let selected = []
-  let scrollTop = 0
   // Runs before the event reaches the window, where batsignal replaces the page.
   ctx.listen(el, 'sse-patch-elements', () => {
     selected = browserSelection.selected()
-    scrollTop = el.scrollTop
   })
   // As a navigation, it is aborted when the user opens another page.
   await ctx.fetch(url, {navigation: true})
@@ -242,7 +240,6 @@ async function refreshBrowserListing(el, ctx) {
   /** @type {HTMLElement|null} */
   const area = document.querySelector('#upload_area')
   if (!area || area === el || area.dataset.browseUrl !== url) return
-  area.scrollTop = scrollTop
   $('tbody input[type=checkbox][name="id[]"]', (i) => i.checked = selected.includes(i.value))
   renderBrowserForms()
 }

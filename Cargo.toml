@@ -1,7 +1,7 @@
 [package]
 name = "giraffepath"
 edition = "2024"
-version = "0.1.0"
+version = "0.2.0"
 description = "Browse and share the files in your home directory over the web and WebDAV"
 homepage = "https://github.com/jhthorsen/giraffepath"
 repository = "https://github.com/jhthorsen/giraffepath.git"

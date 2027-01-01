@@ -52,6 +52,9 @@
       on:error="onBlobMediaError(el)">
     {% endif %}
   </label>
+  {% if let Some(image) = self.image_after_trash() %}
+  <input type="hidden" name="return_to" form="trash_file_form" value="/{{ username | urlencode }}/blob/{{ image.rel_path | urlencode }}">
+  {% endif %}
   {% if let Some(image) = previous_image %}
   <a class="blob-image-link blob-image-previous" href="/{{ username | urlencode }}/blob/{{ image.rel_path | urlencode }}"
     data-history="replaceState" aria-label="Previous image"><span class="icon" aria-hidden="true">&#xf053;</span></a>

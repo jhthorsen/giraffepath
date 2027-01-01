@@ -109,6 +109,11 @@ impl Page {
         self.file.image_conversion() == Some(ImageConversion::Scale)
     }
 
+    /// The image to show when this one has been moved to the trash.
+    fn image_after_trash(&self) -> Option<&crate::models::FileEntry> {
+        self.next_image.as_ref().or(self.previous_image.as_ref())
+    }
+
     /// The route that serves the file as an image, if it is one.
     fn image_route(&self) -> Option<&'static str> {
         image_route(&self.file, self.converts_images)
@@ -591,6 +596,25 @@ mod tests {
         assert!(html.contains("/alice/blob/my%20album/a%20%231%3F.png"));
         assert!(html.contains("/alice/blob/my%20album/d.png"));
         assert!(!html.contains("c.png"));
+    }
+
+    #[test]
+    fn image_after_trash_is_the_next_or_else_the_previous() {
+        let after = |previous: Option<&str>, next: Option<&str>| {
+            let ctx = RequestContext {
+                csr: false,
+                nonce: "test".into(),
+            };
+            let page = Page {
+                previous_image: previous.map(|name| file(name, 10)),
+                next_image: next.map(|name| file(name, 10)),
+                ..Page::new(ctx, "alice".into(), file("b.png", 10))
+            };
+            page.image_after_trash().map(|file| file.name.clone())
+        };
+        assert_eq!(after(Some("a.png"), Some("c.png")).unwrap(), "c.png");
+        assert_eq!(after(Some("a.png"), None).unwrap(), "a.png");
+        assert_eq!(after(None, None), None);
     }
 
     #[test]

@@ -23,7 +23,7 @@ impl AppCredential {
     fn new(connection_id: String, password_hash: String) -> Self {
         Self {
             connection_id,
-            created_at: chrono::Utc::now().format("%Y-%m-%d").to_string(),
+            created_at: time::OffsetDateTime::now_utc().date().to_string(),
             password_hash,
         }
     }
@@ -316,7 +316,11 @@ fn load(path: &Path) -> io::Result<Option<Vec<AppCredential>>> {
                 let created_at = fields.next().unwrap_or_default();
                 let connection_id = fields.next().unwrap_or_default();
                 let password_hash = fields.next().unwrap_or_default();
-                if chrono::NaiveDate::parse_from_str(created_at, "%Y-%m-%d").is_err()
+                if time::Date::parse(
+                    created_at,
+                    time::macros::format_description!("[year]-[month]-[day]"),
+                )
+                .is_err()
                     || check_id(connection_id).is_err()
                     || !is_password_hash(password_hash)
                 {
@@ -651,6 +655,8 @@ mod tests {
         for content in [
             "invalid",
             "2026-11-20:finder:invalid-hash",
+            "2026-02-30:finder:0000000000000000000000000000000000000000000000000000000000000000",
+            "20261120:finder:0000000000000000000000000000000000000000000000000000000000000000",
             "not-a-date:finder:hash",
         ] {
             fs::write(&path, content).unwrap();

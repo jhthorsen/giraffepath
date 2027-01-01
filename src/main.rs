@@ -121,7 +121,7 @@ fn main() {
 
 #[tokio::main]
 async fn serve() {
-    dotenv::dotenv().ok();
+    dotenvy::dotenv().ok();
     setup_tracing();
 
     let root_dir = PathBuf::from(env_or("GIRAFFEPATH_ROOT", "/home"));

@@ -18,11 +18,10 @@ offline = []
 
 [dependencies]
 ammonia = "4.2.7"
-askama = "0.16.0"
+askama = { version = "0.16.1", default-features = false, features = ["derive", "std", "urlencode"] }
 axum = { version = "0.8.9", features = ["macros", "multipart"] }
 base64 = "0.22.1"
-chrono = { version = "0.4.44", features = ["serde"] }
-dotenv = "0.15.0"
+dotenvy = "0.15.7"
 encoding_rs = "0.8.44"
 futures-util = "0.3.34"
 mime_guess = "2.0.5"
@@ -32,7 +31,7 @@ rand = "0.10.1"
 reqwest = { version = "0.12.28", features = ["json", "stream"] }
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.150"
-time = "0.3.47"
+time = { version = "0.3.47", features = ["formatting", "macros", "parsing"] }
 tokio = { version = "1.52.3", features = ["fs", "io-util", "macros", "process", "rt-multi-thread", "sync", "time"] }
 tower = "0.5.3"
 tower-http = { version = "0.6.11", features = ["compression-br", "compression-gzip", "fs", "trace"] }
@@ -49,6 +48,11 @@ chardetng = "1.0.0"
 omniparse = "0.6.8"
 ignore = "0.4.35"
 sqlx = { version = "0.9.1", default-features = false, features = ["macros", "runtime-tokio", "sqlite"] }
+
+[build-dependencies]
+# Lets askama read templates from files without its "config" feature, which needs the
+# unmaintained basic-toml. Remove this when askama uses another TOML parser.
+askama_derive = { version = "0.16.1", default-features = false, features = ["external-sources"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 landlock = "0.4.8"

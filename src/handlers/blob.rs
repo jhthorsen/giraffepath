@@ -90,9 +90,9 @@ pub struct Page {
     can_trash: bool,
     /// Whether images that browsers cannot show are converted.
     converts_images: bool,
-    /// Paths of the images before and after this one in the file list.
-    previous_image: Option<String>,
-    next_image: Option<String>,
+    /// The images before and after this one in the file list.
+    previous_image: Option<crate::models::FileEntry>,
+    next_image: Option<crate::models::FileEntry>,
     /// Offers a choice of encodings, for a text file that could not be decoded.
     choose_encoding: bool,
     /// The requested encoding, if it did not fit the file.
@@ -143,6 +143,11 @@ impl Page {
             choose_encoding: false,
             failed_encoding: None,
         }
+    }
+
+    /// The route that serves the next image, so that it can be loaded in advance.
+    fn next_image_route(&self) -> Option<&'static str> {
+        image_route(self.next_image.as_ref()?, self.converts_images)
     }
 
     fn parent_directory(&self) -> &str {
@@ -281,19 +286,22 @@ pub(super) fn thumbnail_route(
     }
 }
 
-/// Finds the paths of the images before and after `rel_path`, in the order of the file list.
+/// Finds the images before and after `rel_path`, in the order of the file list.
 fn image_neighbors(
     files: Vec<crate::models::FileEntry>,
     rel_path: &str,
     converts_images: bool,
-) -> (Option<String>, Option<String>) {
+) -> (
+    Option<crate::models::FileEntry>,
+    Option<crate::models::FileEntry>,
+) {
     let mut images = crate::models::file_entry::sort_for_listing(files);
     images.retain(|file| !file.is_dir && image_route(file, converts_images).is_some());
     let Some(index) = images.iter().position(|file| file.rel_path == rel_path) else {
         return (None, None);
     };
-    let path = |index: usize| images.get(index).map(|file| file.rel_path.clone());
-    (index.checked_sub(1).and_then(path), path(index + 1))
+    let image = |index: usize| images.get(index).cloned();
+    (index.checked_sub(1).and_then(image), image(index + 1))
 }
 
 /// The route that serves a file as an image, if it is one that can be shown.
@@ -412,6 +420,7 @@ fn view_for(file: &crate::models::FileEntry, preview: bool, converts_images: boo
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::models::FileEntry;
 
     fn app() -> AppState {
         AppState::for_tests()
@@ -536,7 +545,9 @@ mod tests {
         };
         let neighbors = |rel_path, converts_images| {
             let (previous, next) = image_neighbors(files(), rel_path, converts_images);
-            (previous.unwrap_or_default(), next.unwrap_or_default())
+            let path =
+                |file: Option<_>| file.map_or(String::new(), |file: FileEntry| file.rel_path);
+            (path(previous), path(next))
         };
         let expect = |previous: &str, next: &str| (previous.to_string(), next.to_string());
         assert_eq!(neighbors("a.png", false), expect("", "B.jpg"));
@@ -629,6 +640,27 @@ mod tests {
                 html.contains(&format!("src=\"/alice/raw/a%20%231%3F.{extension}\"")),
                 "{name}"
             );
+        }
+    }
+
+    #[test]
+    fn next_image_is_loaded_from_the_route_that_shows_it() {
+        let large = MAX_UNSCALED_SIZE + 1;
+        for (name, size, url) in [
+            ("b #1.jpg", large, "/alice/preview/b%20%231.jpg?size=1600"),
+            ("b.heic", 1024, "/alice/preview/b.heic?size=1600"),
+            ("b.png", 1024, "/alice/raw/b.png"),
+        ] {
+            let ctx = RequestContext {
+                csr: false,
+                nonce: "test".into(),
+            };
+            let page = Page {
+                converts_images: true,
+                next_image: Some(file(name, size)),
+                ..Page::new(ctx, "alice".into(), file("a.png", 1024))
+            };
+            assert!(page.render().unwrap().contains(url), "{name}");
         }
     }
 

@@ -1,4 +1,9 @@
 {% extends "layouts/browser.html" %}
+{% macro preview_sources(username, rel_path) %}
+{# Phones, also when they are turned, and then large screens with many pixels. #}
+<source media="(max-width: 48rem), (max-height: 30rem)" srcset="/{{ username | urlencode }}/preview/{{ rel_path | urlencode }}?size=1600">
+<source media="(min-width: 161rem), (min-width: 107rem) and (min-resolution: 1.5dppx)" srcset="/{{ username | urlencode }}/preview/{{ rel_path | urlencode }}?size=4096">
+{% endmacro %}
 
 {% block title %}{{ file.name }} - Preview ({{ username }}){% endblock %}
 
@@ -38,9 +43,7 @@
       on:load on:change="loadBlobFullSize(el)">
     {% if *route == "preview" %}
     <picture data-full-src="/{{ username | urlencode }}/{{ route }}/{{ file.rel_path | urlencode }}?size=4096" {% if self.has_original_fallback() %}data-original-src="/{{ username | urlencode }}/raw/{{ file.rel_path | urlencode }}" {% endif %}>
-      {# Phones, also when they are turned, and then large screens with many pixels. #}
-      <source media="(max-width: 48rem), (max-height: 30rem)" srcset="/{{ username | urlencode }}/{{ route }}/{{ file.rel_path | urlencode }}?size=1600">
-      <source media="(min-width: 161rem), (min-width: 107rem) and (min-resolution: 1.5dppx)" srcset="/{{ username | urlencode }}/{{ route }}/{{ file.rel_path | urlencode }}?size=4096">
+      {% call preview_sources(username, file.rel_path) %}{% endcall %}
       <img src="/{{ username | urlencode }}/{{ route }}/{{ file.rel_path | urlencode }}?size=2560" alt="Picture of {{ file.name }}" on:load="onBlobMediaLoad(el)"
         on:error="onBlobMediaError(el)">
     </picture>
@@ -49,13 +52,23 @@
       on:error="onBlobMediaError(el)">
     {% endif %}
   </label>
-  {% if let Some(path) = previous_image %}
-  <a class="blob-image-link blob-image-previous" href="/{{ username | urlencode }}/blob/{{ path | urlencode }}"
+  {% if let Some(image) = previous_image %}
+  <a class="blob-image-link blob-image-previous" href="/{{ username | urlencode }}/blob/{{ image.rel_path | urlencode }}"
     data-history="replaceState" aria-label="Previous image"><span class="icon" aria-hidden="true">&#xf053;</span></a>
   {% endif %}
-  {% if let Some(path) = next_image %}
-  <a class="blob-image-link blob-image-next" href="/{{ username | urlencode }}/blob/{{ path | urlencode }}"
-    data-history="replaceState" aria-label="Next image"><span class="icon" aria-hidden="true">&#xf054;</span></a>
+  {% if let Some(image) = next_image %}
+  <a class="blob-image-link blob-image-next" href="/{{ username | urlencode }}/blob/{{ image.rel_path | urlencode }}"
+    data-history="replaceState" aria-label="Next image" on:load="preloadBlobNextImage(ctx)"><span class="icon"
+      aria-hidden="true">&#xf054;</span></a>
+  {% if let Some(route) = self.next_image_route() %}
+  {# Not loaded by the browser, but by preloadBlobNextImage(). #}
+  <template id="next_image">
+    {% if *route == "preview" %}
+    {% call preview_sources(username, image.rel_path) %}{% endcall %}
+    {% endif %}
+    <img src="/{{ username | urlencode }}/{{ route }}/{{ image.rel_path | urlencode }}{% if *route == "preview" %}?size=2560{% endif %}" alt="">
+  </template>
+  {% endif %}
   {% endif %}
   {% include "blob/download.html" %}
   {% else if mime.type_() == "audio" %}

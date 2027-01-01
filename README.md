@@ -278,7 +278,7 @@ With this example, the setting is `GIRAFFEPATH_IMAGOR_URL=http://127.0.0.1:8000`
 
 - imagor only accepts uploads in its "unsafe" mode, which has no authentication. Anyone who can connect to it can use it, so keep it on a loopback address or a private container network.
 - GiraffePath sends the content of the image, without its name or the user. The browser keeps the preview, and only thumbnails are stored on the server.
-- Previews are at most 1600 pixels wide or high on phones, 2560 on most other screens, and 4096 on the largest ones and after clicking the image to view it in full size. They are only made of files up to 256 MiB. Downloading always gives the original file.
+- Previews are at most 1600 pixels wide or high on phones, 2560 on most other screens, and 4096 on the largest ones and after clicking the image to view it in full size. They are only made of files up to 256 MiB. The next image in the directory is loaded in advance, once the current one is shown. Downloading always gives the original file.
 - JPEG, PNG and WebP images up to 512 KiB are shown as they are, and so are all GIF and SVG images. The original is also shown if imagor cannot scale it.
 - GiraffePath sends two images at a time, since large photos need much memory. Set `GIRAFFEPATH_IMAGOR_CONCURRENCY` to change that, and start imagor with the same `IMAGOR_PROCESS_CONCURRENCY`.
 - Raw files are developed by imagor, so the colors can differ from the JPEG made by the camera. imagor reads Canon CR2 files in another way than the others, which may give a small preview.

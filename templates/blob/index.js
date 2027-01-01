@@ -96,6 +96,29 @@ function loadBlobFullSize(el) {
 }
 
 /**
+ * Loads the next image in advance, once this one is shown, in the size that its page will use.
+ * @param {import('../../static/batsignal.types.js').BatsignalContext} ctx
+ * @returns {void}
+ */
+function preloadBlobNextImage(ctx) {
+  /** @type {HTMLTemplateElement|null} */
+  const template = $('#next_image')
+  /** @type {HTMLImageElement|null} */
+  const current = $('main.blob-page .media-wrapper img')
+  if (!template || !current) return
+
+  const preload = () => {
+    /** @type {HTMLSourceElement[]} */
+    const sources = $(template.content, 'source', (i) => i)
+    const source = sources.find((i) => matchMedia(i.media).matches)
+    new Image().src = source?.srcset || $(template.content, 'img').getAttribute('src')
+  }
+  if (current.complete) return preload()
+  ctx.listen(current, 'load', preload, {once: true})
+  ctx.listen(current, 'error', preload, {once: true})
+}
+
+/**
  * Makes the file list return to this image, instead of the one that was opened from there.
  * @param {HTMLElement} el
  * @returns {void}

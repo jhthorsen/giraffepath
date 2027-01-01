@@ -24,6 +24,7 @@ A GiraffePath process runs as a Unix user and serves `/home/<username>` (see [`G
 
 - [x] OIDC login (Google, etc.)
 - [x] CSRF protection + PKCE in OAuth2 flow
+- [x] Changes are only accepted from GiraffePath's own pages, not from other websites
 - [x] Session fixation prevention
 - [x] Safe post-login redirect
 - [x] WebDAV Basic Auth with app tokens (argon2id hashed, stored per-user)

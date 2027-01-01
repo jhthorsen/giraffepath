@@ -81,6 +81,7 @@ pub fn routes(state: super::AppState) -> axum::Router {
     .route("/{username}/webdav/", any(webdav::serve_from_root))
     .route("/{username}/webdav/{*file}", any(webdav::serve))
     .with_state(state)
+    .layer(axum::middleware::from_fn(crate::helpers::same_origin_middleware))
 }
 
 struct Breadcrumb {
@@ -118,5 +119,55 @@ impl Breadcrumb {
                 })
             })
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use axum::http::{Request, StatusCode};
+    use tower::ServiceExt;
+
+    #[tokio::test]
+    async fn files_are_only_changed_by_requests_from_the_same_origin() {
+        let server = crate::app_state::TestApp::new();
+        let session = server.session().await;
+        let send = async |method: &str, uri: &str, site: Option<&str>, body: &'static str| {
+            let mut request = Request::builder()
+                .method(method)
+                .uri(uri)
+                .header("content-type", "application/x-www-form-urlencoded")
+                .extension(session.clone());
+            if let Some(site) = site {
+                request = request.header("sec-fetch-site", site);
+            }
+            let app = super::routes(server.app.clone());
+            let response = app
+                .oneshot(request.body(axum::body::Body::from(body)).unwrap())
+                .await;
+            response.unwrap().status()
+        };
+
+        std::fs::write(server.path("a.txt"), "content").unwrap();
+        let trash = "/alice/actions/trash/";
+        for site in ["cross-site", "same-site"] {
+            for (method, uri) in [
+                ("POST", trash),
+                ("POST", "/alice/trash"),
+                ("POST", "/alice/bookmarks/a.txt"),
+                ("DELETE", "/alice/bookmarks/a.txt"),
+                ("DELETE", "/alice/webdav/a.txt"),
+            ] {
+                let status = send(method, uri, Some(site), "id[]=a.txt").await;
+                assert_eq!(status, StatusCode::FORBIDDEN, "{site} {method} {uri}");
+            }
+        }
+        assert!(server.path("a.txt").exists());
+        // Links from other websites still work.
+        let status = send("GET", "/alice/browse", Some("cross-site"), "").await;
+        assert_eq!(status, StatusCode::OK);
+
+        let status = send("POST", trash, Some("same-origin"), "id[]=a.txt").await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(!server.path("a.txt").exists());
     }
 }

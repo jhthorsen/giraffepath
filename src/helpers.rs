@@ -245,6 +245,24 @@ pub fn is_valid_username(username: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '@'))
 }
 
+/// Refuses requests that change something when a browser sends them for a page of another origin.
+/// Session cookies are also sent for pages on sibling domains, and on other ports of this host,
+/// since those are the same site. Requests from other programs have neither header.
+pub async fn same_origin_middleware(
+    request: axum::http::Request<axum::body::Body>,
+    next: axum::middleware::Next,
+) -> Response {
+    if request.method().is_safe() || is_same_origin(&request) {
+        return next.run(request).await;
+    }
+    tracing::warn!(method = %request.method(), path = request.uri().path(), "Refused a request from another origin");
+    err(
+        StatusCode::FORBIDDEN,
+        "Requests from other websites are not allowed",
+    )
+    .into_response()
+}
+
 /// Adds security headers to every response, except those the handler has set itself.
 pub async fn security_headers_middleware(
     request: axum::http::Request<axum::body::Body>,
@@ -288,6 +306,29 @@ pub(crate) async fn verify_csrf(
         return Err(err(StatusCode::FORBIDDEN, error_message));
     }
     Ok(())
+}
+
+fn is_same_origin<B>(request: &axum::http::Request<B>) -> bool {
+    let headers = request.headers();
+    // Set by the browser, and out of reach of scripts. "none" is for requests made by the user.
+    if let Some(site) = headers.get("sec-fetch-site") {
+        return site == "same-origin" || site == "none";
+    }
+    // For older browsers, and for plain HTTP, where browsers leave out the header above. The
+    // scheme is not compared, since it is not known behind a reverse proxy.
+    let Some(origin) = headers.get(header::ORIGIN) else {
+        return true;
+    };
+    let host = match headers.get(header::HOST) {
+        Some(host) => host.to_str().ok(),
+        None => request.uri().authority().map(|host| host.as_str()),
+    };
+    let origin = origin.to_str().ok().and_then(|origin| {
+        origin
+            .strip_prefix("https://")
+            .or_else(|| origin.strip_prefix("http://"))
+    });
+    matches!((origin, host), (Some(origin), Some(host)) if origin.eq_ignore_ascii_case(host))
 }
 
 #[cfg(test)]
@@ -379,6 +420,52 @@ mod tests {
         assert_eq!(content_type.unwrap(), "text/event-stream");
         assert!(body.starts_with("event: sse-notification\ndata: "));
         assert!(body.contains("No <access>"));
+    }
+
+    #[test]
+    fn requests_must_come_from_the_same_origin() {
+        let check = |headers: &[(&str, &str)]| {
+            let mut request = axum::http::Request::builder().uri("/");
+            for (name, value) in headers {
+                request = request.header(*name, *value);
+            }
+            is_same_origin(&request.body(()).unwrap())
+        };
+        let host = ("host", "files.example.com");
+        for headers in [
+            &[host][..],
+            &[host, ("sec-fetch-site", "same-origin")],
+            &[host, ("sec-fetch-site", "none")],
+            &[host, ("origin", "https://files.example.com")],
+            &[
+                ("host", "LOCALHOST:3000"),
+                ("origin", "http://localhost:3000"),
+            ],
+            // A reverse proxy may change the host, but not this header.
+            &[
+                ("host", "127.0.0.1:3000"),
+                ("origin", "https://files.example.com"),
+                ("sec-fetch-site", "same-origin"),
+            ],
+        ] {
+            assert!(check(headers), "{headers:?}");
+        }
+        for headers in [
+            &[host, ("sec-fetch-site", "cross-site")][..],
+            &[host, ("sec-fetch-site", "same-site")],
+            &[host, ("sec-fetch-site", "")],
+            &[host, ("origin", "https://www.example.com")],
+            &[host, ("origin", "https://files.example.com.evil.com")],
+            &[host, ("origin", "https://files.example.com:8443")],
+            &[host, ("origin", "null")],
+            &[
+                ("host", "localhost:3000"),
+                ("origin", "http://localhost:4000"),
+            ],
+            &[("origin", "https://files.example.com")],
+        ] {
+            assert!(!check(headers), "{headers:?}");
+        }
     }
 
     #[test]

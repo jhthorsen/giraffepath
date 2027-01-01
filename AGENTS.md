@@ -28,6 +28,10 @@
 - Only parse documents in the `giraffepath extract` child process, never in the server process.
 - Never parse images in the server process. `handlers/preview.rs` sends large images, HEIC, TIFF and camera raw files to an imagor server (`GIRAFFEPATH_IMAGOR_URL`), without the name of the file or the user.
 
+## Request forgery
+
+- `same_origin_middleware` refuses requests from other origins for every route, unless the method is GET, HEAD, OPTIONS or TRACE. Never change files or settings in a GET handler. New forms do not need a CSRF token.
+
 ## Testing conventions
 
 - Avoid tests coupled to exact HTML markup, layout, or handler strings; markup changes frequently. Test observable behavior and security properties instead.

@@ -5,6 +5,10 @@ use std::path::{Path, PathBuf};
 
 type Result<T> = std::result::Result<T, Error>;
 
+/// The freedesktop.org Trash format of `DeletionDate`.
+const TRASH_DATE_FORMAT: &[time::format_description::BorrowedFormatItem<'static>] =
+    time::macros::format_description!("[year]-[month]-[day]T[hour]:[minute]:[second]");
+
 #[derive(Clone, Debug, Template)]
 #[template(path = "trash/trash_info.ini.j2")]
 pub struct TrashInfo {
@@ -18,11 +22,11 @@ pub struct TrashInfo {
 impl TrashInfo {
     /// Deletion time in UTC. The browser rewrites it to local time.
     pub fn deleted_at_human(&self) -> String {
-        let format = time::format_description::parse("[year]-[month]-[day] [hour]:[minute]")
-            .expect("static timestamp format is valid");
         self.deletion_date
             .to_offset(time::UtcOffset::UTC)
-            .format(&format)
+            .format(time::macros::format_description!(
+                "[year]-[month]-[day] [hour]:[minute]"
+            ))
             .unwrap_or_else(|_| "Unknown".to_string())
     }
 
@@ -30,7 +34,7 @@ impl TrashInfo {
     pub fn deletion_date_iso(&self) -> String {
         self.deletion_date
             .to_offset(time::UtcOffset::UTC)
-            .format(&trash_date_format())
+            .format(TRASH_DATE_FORMAT)
             .unwrap_or_default()
     }
 
@@ -95,14 +99,9 @@ impl TrashInfo {
 fn parse_deletion_date(value: &str) -> Option<time::OffsetDateTime> {
     time::OffsetDateTime::parse(value, &time::format_description::well_known::Rfc3339)
         .or_else(|_| {
-            time::PrimitiveDateTime::parse(value, &trash_date_format()).map(|dt| dt.assume_utc())
+            time::PrimitiveDateTime::parse(value, TRASH_DATE_FORMAT).map(|dt| dt.assume_utc())
         })
         .ok()
-}
-
-fn trash_date_format() -> Vec<time::format_description::FormatItem<'static>> {
-    time::format_description::parse("[year]-[month]-[day]T[hour]:[minute]:[second]")
-        .expect("static timestamp format is valid")
 }
 
 #[cfg(test)]

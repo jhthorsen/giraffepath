@@ -1,0 +1,58 @@
+[data-stacked-chart] {
+  position: relative;
+  font-size: 0.8rem;
+
+  /* Color 0 is for what does not fit in the other series. */
+  .chart-color-0 { --series-color: #8a8a8a; }
+  .chart-color-1 { --series-color: light-dark(#257de0, #338ced); }
+  .chart-color-2 { --series-color: light-dark(#f47230, #e76624); }
+  .chart-color-3 { --series-color: light-dark(#00b894, #00a888); }
+  .chart-color-4 { --series-color: light-dark(#f2a600, #d28e05); }
+  .chart-color-5 { --series-color: light-dark(#ee7fac, #e24d8b); }
+  .chart-color-6 { --series-color: light-dark(#008a17, #0aac23); }
+  .chart-color-7 { --series-color: light-dark(#6a4ce2, #9887ef); }
+  .chart-color-8 { --series-color: light-dark(#ec4647, #eb6263); }
+
+  svg {
+    width: 100%;
+    height: 20rem;
+  }
+
+  text {
+    fill: var(--pico-muted-color);
+  }
+
+  line {
+    stroke: var(--pico-muted-border-color);
+  }
+
+  .chart-series {
+    fill: var(--series-color);
+  }
+
+  .chart-hit {
+    fill: transparent;
+  }
+
+  .chart-legends input {
+    --pico-border-color: var(--series-color);
+
+    &:checked {
+      --pico-background-color: var(--series-color);
+    }
+  }
+
+  .chart-tooltip {
+    position: absolute;
+    top: 0;
+    padding: 0.5rem;
+    background: var(--pico-dropdown-background-color);
+    /* Otherwise it hides the column below it from the pointer. */
+    pointer-events: none;
+
+    div {
+      padding-left: 0.5rem;
+      border-left: 0.75rem solid var(--series-color);
+    }
+  }
+}

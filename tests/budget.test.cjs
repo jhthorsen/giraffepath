@@ -6,10 +6,32 @@ const {test} = require('node:test')
 const source = readFileSync(join(__dirname, '../templates/budget/report.js'), 'utf8')
 const budgetReport = new Function(source + '; return budgetReport')()
 const defaults = Object.fromEntries(
-  ['account', 'category', 'date_type', 'description', 'from', 'to'].map((name) => [name, '']))
+  ['account', 'category', 'date_type', 'description', 'from', 'group', 'to'].map((name) => [name, '']))
 const report = (transactions, filters = {}) => budgetReport(transactions, {...defaults, ...filters})
 const spent = (date, account, category, amount, billed = null) => (
   {date, billed, account, category, amount: -amount, description: category.toLowerCase()})
+
+test('chart colors do not change with filters', () => {
+  const transactions = [...'ABCDEFGHIJ'].map((name, index) => (
+    spent('2026-01-01', index > 1 ? 'Card' : 'Bank', name, 99 - index)))
+  const colors = (account) => Object.fromEntries(
+    report(transactions, {account}).chart.series.map(({name, color}) => [name, color]))
+  assert.deepEqual(colors(''), {A: 1, B: 2, C: 3, D: 4, E: 5, F: 6, G: 7, H: 8, Other: 0})
+  assert.deepEqual(colors('Card'), {I: 1, J: 2, C: 3, D: 4, E: 5, F: 6, G: 7, H: 8})
+})
+
+test('the chart has all days of short periods and months of long ones', () => {
+  const transactions = [
+    spent('2026-01-05', 'Card', 'Food', 10), spent('2026-01-05', 'Card', 'Food', 5),
+    spent('2026-04-05', 'Card', 'Food', 1), spent('2026-02-05', 'Card', 'Salary', -100),
+  ]
+  const year = report(transactions).chart
+  assert.deepEqual(year.periods, ['2026-01', '2026-02', '2026-03', '2026-04'])
+  assert.deepEqual(year.series, [{name: 'Food', color: 1, values: [15, 0, 0, 1]}])
+  const month = report(transactions, {from: '2026-01', to: '2026-01'}).chart
+  assert.equal(month.periods.length, 31)
+  assert.equal(month.series[0].values[4], 15)
+})
 
 test('the latest year is included unless months are picked', () => {
   const transactions = [
@@ -26,6 +48,7 @@ test('the latest year is included unless months are picked', () => {
   }
   assert.equal(report(transactions).allMonths.length, 27)
   assert.deepEqual(report([]).months, [])
+  assert.deepEqual(report([]).chart, {periods: [], series: []})
 })
 
 test('filters apply to the sums and the transactions, newest first', () => {

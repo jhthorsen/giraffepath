@@ -1,20 +1,22 @@
 /** @typedef {import('../../static/batsignal.types.js').BatsignalContext} BudgetContext */
 
 /**
- * Shows the transactions that came with the page.
- * @param {HTMLFormElement} form
+ * Shows the transactions that came with the page. This is called from the chart, which must be
+ * ready to draw them.
+ * @param {HTMLElement} chart
  * @param {BudgetContext} ctx
  * @returns {void}
  */
-function onBudgetLoad(form, ctx) {
-  const page = /** @type {HTMLElement} */ (form.closest('.browser-shell'))
+function onBudgetLoad(chart, ctx) {
+  const page = /** @type {HTMLElement} */ (chart.closest('.browser-shell'))
+  const form = /** @type {HTMLFormElement} */ (page.querySelector('#budget_filters'))
   const all = readBudgetTransactions(page, form)
   const dateType = budgetControl(form, 'date_type')
   dateType.hidden = !readBudgetFilters().date_type && !all.some(({billed}) => billed)
 
   // What to go back to after an amount in the months was opened, which only filters the transactions.
   let monthsUrl = ''
-  const render = () => renderBudget(page, form, all, readBudgetFilters())
+  const render = () => renderBudget(page, form, chart, all, readBudgetFilters())
   const open = (/** @type {string} */ url) => {
     history.replaceState(history.state, '', url)
     render()
@@ -117,7 +119,7 @@ function formatBudgetAmount(amount, decimals = 0) {
 /** @returns {BudgetFilters} */
 function readBudgetFilters() {
   const url = new URLSearchParams(location.search)
-  const names = ['account', 'category', 'date_type', 'description', 'from', 'offset', 'to']
+  const names = ['account', 'category', 'date_type', 'description', 'from', 'group', 'offset', 'to']
   return /** @type {BudgetFilters} */ (Object.fromEntries(names.map((name) => [name, url.get(name) || ''])))
 }
 
@@ -147,11 +149,12 @@ function readBudgetTransactions(page, form) {
 /**
  * @param {HTMLElement} page
  * @param {HTMLFormElement} form
+ * @param {HTMLElement} chart
  * @param {BudgetTransaction[]} all
  * @param {BudgetFilters} filters
  * @returns {void}
  */
-function renderBudget(page, form, all, filters) {
+function renderBudget(page, form, chart, all, filters) {
   const report = budgetReport(all, filters)
   /** @param {Partial<BudgetFilters>} changes */
   const urlWith = (changes) => budgetUrl(form, {...filters, offset: '', ...changes})
@@ -173,6 +176,7 @@ function renderBudget(page, form, all, filters) {
 
   const status = /** @type {HTMLElement} */ (page.querySelector('[data-status=transactions]'))
   status.textContent = `${formatBudgetAmount(report.matching.length)} of ${formatBudgetAmount(all.length)} transactions`
+  chart.dispatchEvent(new CustomEvent('plot', {detail: report.chart}))
   renderBudgetMonths(/** @type {HTMLTableElement} */ (page.querySelector('#budget_months table')), report.table, urlWith)
   renderBudgetTransactions(page, report.matching, filters, urlWith)
 }

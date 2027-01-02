@@ -54,8 +54,23 @@
       <p>Put CSV files from your bank in this directory, or in directories below it.</p>
     </section>
     {% else %}
+    <section class="budget-chart" aria-labelledby="budget_chart_title">
+      <h2 id="budget_chart_title" class="offscreen">Spending</h2>
+      <select name="group" form="budget_filters" aria-label="Chart">
+        <option value="">Chart by categories</option>
+        <option value="account">Chart by accounts</option>
+      </select>
+      <div data-stacked-chart on:load="onBudgetLoad(el, ctx)">
+        <svg role="group" aria-labelledby="budget_chart_title"></svg>
+        <fieldset class="chart-legends flex-center">
+          <legend class="offscreen">Show in the chart</legend>
+        </fieldset>
+        <div class="chart-tooltip nowrap" role="status" hidden></div>
+      </div>
+    </section>
+
     <form id="budget_filters" class="grid" action="{{ self.page_path() }}" aria-label="Filters"
-      autocomplete="off" on:load="onBudgetLoad(el, ctx)" on:submit="evt.preventDefault()">
+      autocomplete="off" on:load on:submit="evt.preventDefault()">
       <label>From <select name="from"></select></label>
       <label>To <select name="to"></select></label>
       <label>Account
@@ -128,6 +143,7 @@
   {% include "budget/report.js" %}
 </script>
 {% include "partials/kbd_go_back.html" %}
+{% include "partials/stacked_chart.html" %}
 
 <style nonce="{{ ctx.nonce }}">
   /* Lets the table be wider than the page, while the rest keeps the width of the page. */
@@ -137,7 +153,7 @@
     container-type: inline-size;
 
     /* Stay in place when a wide table is scrolled sideways. */
-    >:is(details, div, form) {
+    >:is(details, div, form, .budget-chart) {
       position: sticky;
       left: 0;
       width: 100cqw;
@@ -146,6 +162,12 @@
     .budget-problems {
       padding: var(--pico-spacing);
       background-color: rgb(242 166 0 / 20%);
+    }
+
+    .budget-chart>select {
+      display: block;
+      width: auto;
+      margin-left: auto;
     }
 
     thead th {

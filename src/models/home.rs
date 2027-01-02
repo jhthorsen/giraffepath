@@ -20,10 +20,12 @@ mod ops;
 mod search;
 mod streams;
 mod thumbnails;
+mod tree;
 
 pub use extract::{EXTRACT_COMMAND, Extractor, run_extract_command};
 pub use search::{ContentMatch, SearchResults, SnippetPart, highlight_name};
 pub use thumbnails::ThumbnailLimits;
+pub use tree::Tree;
 
 use indexer::{Change, ChangeSender, Indexer};
 
@@ -382,6 +384,16 @@ impl UserHome {
 
     pub async fn read_trash(&self) -> Result<Vec<TrashInfo>> {
         self.run(ops::read_trash).await
+    }
+
+    /// Reads the files with the extension in a directory and below, ordered by path. Hidden
+    /// entries are ignored, symlinks are not followed, and files over `max_size` are skipped.
+    pub async fn read_tree(&self, rel_path: &Path, extension: &str, max_size: u64) -> Result<Tree> {
+        let rel_path = clean_path(rel_path);
+        self.check_access(&rel_path, Access::ReadDir)?;
+        let extension = extension.to_owned();
+        self.run_checked(move |user, _| tree::read_tree(user, &rel_path, &extension, max_size))
+            .await
     }
 
     pub async fn restore_from_trash(&self, id: &str) -> Result<FileEntry> {

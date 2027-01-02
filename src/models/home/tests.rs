@@ -522,6 +522,65 @@ async fn serves_owned_directories_under_root() {
 }
 
 #[tokio::test]
+async fn read_tree_finds_allowed_files_and_reports_the_rest() {
+    let fixture = Fixture::new("r **\n- /bank/private\n- /bank/secret.csv\n");
+    for dir in ["bank/2025/deep", "bank/private", "bank/.hidden", "other"] {
+        fs::create_dir_all(fixture.path(dir)).unwrap();
+    }
+    for path in [
+        "bank/a.csv",
+        "bank/2025/deep/B.CSV",
+        "bank/notes.txt",
+        "bank/private/c.csv",
+        "bank/secret.csv",
+        "bank/.hidden/d.csv",
+        "bank/.e.csv",
+        "other/f.csv",
+    ] {
+        fs::write(fixture.path(path), "x").unwrap();
+    }
+    fs::write(fixture.path("bank/large.csv"), "too large").unwrap();
+    std::os::unix::fs::symlink(fixture.path("other/f.csv"), fixture.path("bank/link.csv")).unwrap();
+    std::os::unix::fs::symlink(fixture.path("other"), fixture.path("bank/linked")).unwrap();
+
+    let home = fixture.web();
+    let tree = home.read_tree(Path::new("bank"), "csv", 4).await.unwrap();
+    let files: Vec<_> = tree.files.iter().map(|(path, _)| path.as_path()).collect();
+    assert_eq!(files, [Path::new("2025/deep/B.CSV"), Path::new("a.csv")]);
+    let skipped: Vec<_> = tree
+        .skipped
+        .iter()
+        .map(|(path, reason)| (path.to_str().unwrap(), reason.as_str()))
+        .collect();
+    assert_eq!(
+        skipped,
+        [
+            ("large.csv", "the file is too large"),
+            ("link.csv", "symlinks are not followed"),
+            ("linked", "symlinks are not followed"),
+            ("private", "access denied"),
+            ("secret.csv", "access denied"),
+        ]
+    );
+    for path in ["bank/private", "missing", USER_DATA_DIR] {
+        assert!(home.read_tree(Path::new(path), "csv", 4).await.is_err());
+    }
+}
+
+#[tokio::test]
+async fn read_tree_never_reaches_protected_paths() {
+    let fixture = Fixture::with_hidden("rw **\n");
+    fs::write(fixture.path(USER_DATA_DIR).join("a.csv"), "x").unwrap();
+    std::os::unix::fs::symlink(fixture.path(USER_DATA_DIR), fixture.path("link")).unwrap();
+    let home = fixture.web();
+    for path in ["", ".config"] {
+        let tree = home.read_tree(Path::new(path), "csv", 4).await.unwrap();
+        assert_eq!(tree.files.len(), 0, "{path}");
+    }
+    assert!(home.read_tree(Path::new("link"), "csv", 4).await.is_err());
+}
+
+#[tokio::test]
 async fn restricted_contents_keep_their_directory_in_place() {
     for rule in ["- /Public/a/b/private", "r /Public/a/b/private"] {
         let fixture = Fixture::new("rw /Public\n");

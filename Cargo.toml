@@ -47,6 +47,7 @@ sha2 = "0.10.9"
 chardetng = "1.0.0"
 omniparse = "0.6.8"
 ignore = "0.4.35"
+walkdir = "2.5.1"
 sqlx = { version = "0.9.1", default-features = false, features = ["macros", "runtime-tokio", "sqlite"] }
 
 [build-dependencies]
